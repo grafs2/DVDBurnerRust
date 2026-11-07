@@ -1,15 +1,22 @@
+mod progress;
+
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
-use burner_core::burn::{default_burner, select_drive, BurnOptions, DriveInfo};
+use burner_core::burn::{
+    default_burner, select_drive, BurnOptions, BurnPhase, BurnProgress, DriveInfo, ProgressFn,
+};
 use burner_core::capacity;
+use burner_core::inputs::{self, SortOrder};
 use burner_core::job::{AspectRatio, DiscJob, DiscKind, MediaSize};
 use burner_core::pipeline::{self, Event, Plan, Planner};
 use burner_core::probe::{self, VideoInfo};
 use burner_core::runner::Runner;
 use burner_core::tools::{Tool, Toolbox};
 use clap::{Parser, Subcommand, ValueEnum};
+use progress::Bar;
 
 #[derive(Parser)]
 #[command(name = "burner", version, about = "Data / DVD-Video / Blu-ray burner")]
@@ -48,6 +55,10 @@ enum Cmd {
         out: PathBuf,
         #[command(flatten)]
         burn: BurnArgs,
+        /// Order of wildcard matches (explicit files keep their position).
+        #[arg(long, value_enum, default_value_t = Sort::Name)]
+        sort: Sort,
+        /// Files and folders; wildcards like `*.jpg` are expanded.
         inputs: Vec<PathBuf>,
     },
     /// Create a DVD-Video image (PAL, no menu, autoplay) and optionally burn it.
@@ -72,6 +83,10 @@ enum Cmd {
         out: PathBuf,
         #[command(flatten)]
         burn: BurnArgs,
+        /// Order of wildcard matches (explicit files keep their position).
+        #[arg(long, value_enum, default_value_t = Sort::Name)]
+        sort: Sort,
+        /// Videos in playing order; wildcards like `*.mp4` are expanded.
         inputs: Vec<PathBuf>,
     },
     /// Create a Blu-ray image (no menu).
@@ -147,6 +162,23 @@ impl From<Media> for MediaSize {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum Sort {
+    /// File name, numbers by value (Tag 2 before Tag 10).
+    Name,
+    /// Recording date from the video metadata, else file modification time.
+    Date,
+}
+
+impl From<Sort> for SortOrder {
+    fn from(s: Sort) -> Self {
+        match s {
+            Sort::Name => SortOrder::Name,
+            Sort::Date => SortOrder::Date,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Aspect {
     /// Follow the input videos (majority of playing time).
     Auto,
@@ -165,7 +197,7 @@ fn main() -> Result<()> {
         Cmd::Doctor => doctor(&tb),
         Cmd::Drives => drives(),
         Cmd::Probe { inputs } => {
-            let infos = inputs
+            let infos = inputs::expand(&inputs, SortOrder::Name)?
                 .iter()
                 .map(|i| probe::analyze(&tb, i))
                 .collect::<burner_core::Result<Vec<_>>>()?;
@@ -183,8 +215,17 @@ fn main() -> Result<()> {
             media,
             out,
             burn: b,
+            sort,
             inputs,
         } => {
+            let inputs = inputs::expand(&inputs, sort.into())?;
+            if inputs.len() > 1 {
+                println!("{} Einträge:", inputs.len());
+                for i in &inputs {
+                    println!("  {}", i.display());
+                }
+                println!();
+            }
             let job = DiscJob {
                 kind: DiscKind::Data { label },
                 media: media.into(),
@@ -205,10 +246,12 @@ fn main() -> Result<()> {
             keep_work,
             out,
             burn: b,
+            sort,
             inputs,
         } => {
-            let videos = analyze_all(&tb, &inputs, duration, dry)?;
+            let videos = analyze_all(&tb, &inputs, duration, dry, sort.into())?;
             print_videos(&videos);
+            let inputs: Vec<PathBuf> = videos.iter().map(|v| v.path.clone()).collect();
             let aspect = match aspect {
                 Aspect::Auto => probe::choose_aspect(&videos),
                 Aspect::Standard => AspectRatio::FourThree,
@@ -259,27 +302,39 @@ fn main() -> Result<()> {
     }
 }
 
-/// Analyse every input. In dry-run mode missing files / ffprobe are replaced
-/// by assumptions so the plan can still be shown.
+/// Expand wildcards, analyse every input and put them in playing order.
+/// In dry-run mode missing files / ffprobe are replaced by assumptions so
+/// the plan can still be shown.
 fn analyze_all(
     tb: &Toolbox,
-    inputs: &[PathBuf],
+    args: &[PathBuf],
     duration: Option<f64>,
     dry: bool,
+    sort: SortOrder,
 ) -> Result<Vec<VideoInfo>> {
-    if inputs.is_empty() {
+    let groups = inputs::expand_groups(args, true)?;
+    let count: usize = groups.iter().map(Vec::len).sum();
+    if count == 0 {
         return Err(burner_core::Error::NoInput.into());
     }
-    let assumed = duration.unwrap_or(3600.0) / inputs.len() as f64;
+    let assumed = duration.unwrap_or(3600.0) / count as f64;
     let can_probe = tb.find(Tool::Ffprobe).is_some();
-    let mut out = Vec::new();
-    for input in inputs {
-        if dry && (!can_probe || !input.is_file()) {
-            out.push(VideoInfo::assumed(input, assumed));
-            continue;
+    let mut analysed = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut infos = Vec::with_capacity(group.len());
+        for input in group {
+            if dry && (!can_probe || !input.is_file()) {
+                infos.push(VideoInfo::assumed(&input, assumed));
+            } else {
+                infos.push(probe::analyze(tb, &input)?);
+            }
         }
-        out.push(probe::analyze(tb, input)?);
+        analysed.push(infos);
     }
+    let out = match sort {
+        SortOrder::Name => analysed.into_iter().flatten().collect(),
+        SortOrder::Date => inputs::sort_within_groups(analysed, VideoInfo::date_key),
+    };
     if dry && out.iter().any(|v| v.video_codec == "?") {
         println!("(Dry-Run: nicht analysierbare Eingaben als 16:9 / {assumed:.0} s angenommen)\n");
     }
@@ -287,10 +342,17 @@ fn analyze_all(
 }
 
 fn print_videos(videos: &[VideoInfo]) {
-    for v in videos {
+    for (i, v) in videos.iter().enumerate() {
+        let date = match (v.recorded, v.date_key()) {
+            (Some(t), _) => probe::format_date(t),
+            (None, Some(t)) => format!("{}*", probe::format_date(t)),
+            (None, None) => "–".into(),
+        };
         println!(
-            "{:<40} {:>9}  {:>4}×{:<4}  {:>5.2}:1  {:>5.2} fps  {:<6} {}",
+            "{:>2}. {:<40} {:<17} {:>9}  {:>4}×{:<4}  {:>5.2}:1  {:>5.2} fps  {:<6} {}",
+            i + 1,
             file_label(&v.path),
+            date,
             hms(v.duration_s),
             v.width,
             v.height,
@@ -301,18 +363,25 @@ fn print_videos(videos: &[VideoInfo]) {
         );
     }
     let total: f64 = videos.iter().map(|v| v.duration_s).sum();
-    println!("{:<40} {:>9}\n", "Total", hms(total));
+    println!("    {:<40} {:<17} {:>9}", "Total", "", hms(total));
+    if videos.iter().any(|v| v.recorded.is_none()) {
+        println!(
+            "    (* = kein Aufnahmedatum in der Datei, Änderungsdatum verwendet; Zeiten in UTC)"
+        );
+    }
+    println!();
 }
 
 fn run_plan(plan: &Plan, dry: bool) -> Result<()> {
-    let mut last_pct = u64::MAX;
-    pipeline::execute(plan, &Runner::new(dry), &mut |e| match e {
+    let mut bar = Bar::new();
+    let result = pipeline::execute(plan, &Runner::new(dry), &mut |e| match e {
         Event::Step {
             index,
             total,
             description,
             command,
         } => {
+            bar.restart();
             println!("[{index}/{total}] {description}");
             if dry {
                 match command {
@@ -328,18 +397,21 @@ fn run_plan(plan: &Plan, dry: bool) -> Result<()> {
                 }
             }
         }
-        Event::ImageProgress { done, total } => {
-            let pct = (done * 100).checked_div(total).unwrap_or(100);
-            if pct != last_pct {
-                last_pct = pct;
-                print!("\r      {pct:3} %  ({} / {})", mb(done), mb(total));
-                let _ = std::io::stdout().flush();
-                if done == total {
-                    println!();
-                }
-            }
+        Event::StepProgress { fraction } => {
+            let eta = bar.eta(fraction);
+            bar.draw(fraction, &eta);
         }
-    })?;
+        Event::ImageProgress { done, total } => {
+            let fraction = if total == 0 {
+                1.0
+            } else {
+                done as f64 / total as f64
+            };
+            bar.draw(fraction, &format!("{} / {}", mb(done), mb(total)));
+        }
+    });
+    bar.finish();
+    result?;
     if dry {
         for f in &plan.files {
             println!("\n--- {} ---\n{}", f.path.display(), f.contents);
@@ -432,13 +504,38 @@ fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
     if !flags.yes && !confirm("Jetzt brennen?")? {
         bail!("abgebrochen");
     }
-    println!("Brenne … (Fortschrittsanzeige folgt später; bitte Laufwerk nicht entnehmen)");
+    println!("Brenne – Laufwerk nicht öffnen und den Vorgang nicht abbrechen.");
     let opts = BurnOptions {
         verify: flags.verify,
         speed: None,
     };
-    default_burner().burn_image(&drive, image, &opts)?;
-    println!("Fertig.");
+    // IMAPI2 reports from its own thread, hence the Mutex.
+    let state = Arc::new(Mutex::new((Bar::new(), None::<BurnPhase>)));
+    let s = Arc::clone(&state);
+    let on_progress: ProgressFn = Arc::new(move |p: BurnProgress| {
+        let Ok(mut guard) = s.lock() else { return };
+        let (bar, phase) = &mut *guard;
+        if *phase != Some(p.phase) {
+            *phase = Some(p.phase);
+            bar.restart();
+            if p.phase != BurnPhase::Completed {
+                println!("  · {}", p.phase.label());
+            }
+        }
+        if let Some(f) = p.fraction.filter(|_| p.phase == BurnPhase::Writing) {
+            let eta = match p.remaining_s {
+                Some(r) => format!("noch {}", progress::mmss(r.into())),
+                None => bar.eta(f),
+            };
+            bar.draw(f, &eta);
+        }
+    });
+    let result = default_burner().burn_image(&drive, image, &opts, on_progress);
+    if let Ok(mut guard) = state.lock() {
+        guard.0.finish();
+    }
+    result?;
+    println!("Fertig – Disc kann entnommen werden.");
     Ok(())
 }
 

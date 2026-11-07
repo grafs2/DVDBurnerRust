@@ -10,21 +10,22 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use windows::core::{Interface, BSTR, GUID, HRESULT, HSTRING};
-use windows::Win32::Foundation::{VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
+use windows::core::{implement, Interface, Ref, BSTR, GUID, HRESULT, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{E_NOTIMPL, VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::Storage::Imapi::*;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, IStream, CLSCTX_ALL, COINIT_MULTITHREADED,
-    SAFEARRAY, STGM_READ, STGM_SHARE_DENY_WRITE,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IConnectionPointContainer, IDispatch,
+    IDispatch_Impl, IStream, ITypeInfo, CLSCTX_ALL, COINIT_MULTITHREADED, DISPATCH_FLAGS,
+    DISPPARAMS, EXCEPINFO, SAFEARRAY, STGM_READ, STGM_SHARE_DENY_WRITE,
 };
 use windows::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
     SafeArrayUnaccessData,
 };
-use windows::Win32::System::Variant::{VARIANT, VT_BSTR};
+use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_DISPATCH};
 use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
 
-use crate::burn::{BurnOptions, Burner, DriveInfo, MediaInfo};
+use crate::burn::{BurnOptions, BurnPhase, BurnProgress, Burner, DriveInfo, MediaInfo, ProgressFn};
 use crate::image::{ImageKind, ImageSpec, ImageSummary};
 use crate::job::MediaSize;
 use crate::pipeline::volume_label;
@@ -223,6 +224,7 @@ impl Writer {
                 blank: false,
                 appendable: false,
                 rewritable: is_rewritable(ty),
+                overwritable: false,
                 write_protected: false,
                 total_bytes: 0,
                 free_bytes: 0,
@@ -232,6 +234,7 @@ impl Writer {
                 status = format.CurrentMediaStatus()?;
                 media.blank = has(status, IMAPI_FORMAT2_DATA_MEDIA_STATE_BLANK);
                 media.appendable = has(status, IMAPI_FORMAT2_DATA_MEDIA_STATE_APPENDABLE);
+                media.overwritable = has(status, IMAPI_FORMAT2_DATA_MEDIA_STATE_RANDOMLY_WRITABLE);
                 media.write_protected = has(status, IMAPI_FORMAT2_DATA_MEDIA_STATE_WRITE_PROTECTED);
                 media.total_bytes = format.TotalSectorsOnMedia()?.max(0) as u64 * SECTOR;
                 media.free_bytes = format.FreeSectorsOnMedia()?.max(0) as u64 * SECTOR;
@@ -274,7 +277,13 @@ impl Burner for Imapi2Burner {
         Ok(drives)
     }
 
-    fn burn_image(&self, drive: &DriveInfo, image: &Path, opts: &BurnOptions) -> Result<()> {
+    fn burn_image(
+        &self,
+        drive: &DriveInfo,
+        image: &Path,
+        opts: &BurnOptions,
+        on_progress: ProgressFn,
+    ) -> Result<()> {
         let image_bytes = std::fs::metadata(image)?.len();
         let _com = Com::init()?;
         let rec = open_recorder(&drive.id)?;
@@ -330,8 +339,19 @@ impl Burner for Imapi2Burner {
             }
 
             let stream = open_read_stream(image)?;
-            // TODO(roadmap 6): progress via DDiscFormat2DataEvents connection point.
-            w.format.Write(&stream)?;
+            // Progress events; burning works without them, so failures are ignored.
+            let events = advise_progress(&w.format, on_progress.clone());
+            let result = w.format.Write(&stream);
+            if let Some((cp, cookie)) = events {
+                let _ = cp.Unadvise(cookie);
+            }
+            result?;
+            on_progress(BurnProgress {
+                phase: BurnPhase::Completed,
+                fraction: Some(1.0),
+                elapsed_s: 0,
+                remaining_s: Some(0),
+            });
         }
         Ok(())
     }
@@ -347,6 +367,140 @@ impl Burner for Imapi2Burner {
             eraser.EraseMedia()?;
         }
         Ok(())
+    }
+}
+
+/// DISPID of `DDiscFormat2DataEvents::Update`.
+const DISPID_UPDATE: i32 = 0x200;
+
+/// COM event sink for `IDiscFormat2Data::Write` progress.
+///
+/// IMAPI2 may deliver events through the vtable (`Update`) or via
+/// `IDispatch::Invoke`, so both paths are handled.
+#[implement(DDiscFormat2DataEvents)]
+struct BurnSink {
+    callback: ProgressFn,
+}
+
+impl BurnSink {
+    fn report(&self, progress: &IDispatch) {
+        let Ok(args) = progress.cast::<IDiscFormat2DataEventArgs>() else {
+            return;
+        };
+        unsafe {
+            let Ok(action) = args.CurrentAction() else {
+                return;
+            };
+            let phase = match action {
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_VALIDATING_MEDIA => BurnPhase::ValidatingMedia,
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_FORMATTING_MEDIA => BurnPhase::FormattingMedia,
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_INITIALIZING_HARDWARE => {
+                    BurnPhase::InitializingHardware
+                }
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_CALIBRATING_POWER => BurnPhase::CalibratingPower,
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_WRITING_DATA => BurnPhase::Writing,
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_FINALIZATION => BurnPhase::Finalizing,
+                IMAPI_FORMAT2_DATA_WRITE_ACTION_VERIFYING => BurnPhase::Verifying,
+                _ => BurnPhase::Completed,
+            };
+            let fraction = if phase == BurnPhase::Writing {
+                let start = args.StartLba().unwrap_or(0);
+                let count = args.SectorCount().unwrap_or(0);
+                let last = args.LastWrittenLba().unwrap_or(start);
+                (count > 0).then(|| ((last - start) as f64 / count as f64).clamp(0.0, 1.0))
+            } else {
+                None
+            };
+            (self.callback)(BurnProgress {
+                phase,
+                fraction,
+                elapsed_s: args.ElapsedTime().unwrap_or(0).max(0) as u32,
+                remaining_s: args
+                    .RemainingTime()
+                    .ok()
+                    .filter(|r| *r > 0)
+                    .map(|r| r as u32),
+            });
+        }
+    }
+}
+
+impl IDispatch_Impl for BurnSink_Impl {
+    fn GetTypeInfoCount(&self) -> windows::core::Result<u32> {
+        Ok(0)
+    }
+
+    fn GetTypeInfo(&self, _itinfo: u32, _lcid: u32) -> windows::core::Result<ITypeInfo> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn GetIDsOfNames(
+        &self,
+        _riid: *const GUID,
+        _names: *const PCWSTR,
+        _count: u32,
+        _lcid: u32,
+        _ids: *mut i32,
+    ) -> windows::core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn Invoke(
+        &self,
+        dispid: i32,
+        _riid: *const GUID,
+        _lcid: u32,
+        _flags: DISPATCH_FLAGS,
+        params: *const DISPPARAMS,
+        _result: *mut VARIANT,
+        _excepinfo: *mut EXCEPINFO,
+        _argerr: *mut u32,
+    ) -> windows::core::Result<()> {
+        if dispid != DISPID_UPDATE || params.is_null() {
+            return Ok(());
+        }
+        unsafe {
+            let p = &*params;
+            if p.cArgs >= 1 && !p.rgvarg.is_null() {
+                // Arguments are passed in reverse order: rgvarg[0] = progress.
+                let inner = &(*p.rgvarg).Anonymous.Anonymous;
+                if inner.vt == VT_DISPATCH {
+                    if let Some(d) = &*inner.Anonymous.pdispVal {
+                        self.report(d);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DDiscFormat2DataEvents_Impl for BurnSink_Impl {
+    fn Update(
+        &self,
+        _object: Ref<IDispatch>,
+        progress: Ref<IDispatch>,
+    ) -> windows::core::Result<()> {
+        if let Ok(p) = progress.ok() {
+            self.report(p);
+        }
+        Ok(())
+    }
+}
+
+/// Connect a [`BurnSink`]; returns what is needed to disconnect it.
+fn advise_progress(
+    format: &IDiscFormat2Data,
+    callback: ProgressFn,
+) -> Option<(windows::Win32::System::Com::IConnectionPoint, u32)> {
+    unsafe {
+        let container: IConnectionPointContainer = format.cast().ok()?;
+        let cp = container
+            .FindConnectionPoint(&DDiscFormat2DataEvents::IID)
+            .ok()?;
+        let sink: DDiscFormat2DataEvents = BurnSink { callback }.into();
+        let cookie = cp.Advise(&sink).ok()?;
+        Some((cp, cookie))
     }
 }
 

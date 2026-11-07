@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// A single external process invocation, planned but not yet executed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlannedCommand {
     /// Human readable step description (shown in progress UI / dry run).
     pub description: String,
@@ -10,6 +10,9 @@ pub struct PlannedCommand {
     pub args: Vec<String>,
     /// Extra environment variables for this process.
     pub env: Vec<(String, String)>,
+    /// Expected media duration if the command reports ffmpeg-style progress
+    /// (`-progress pipe:1`) on stdout.
+    pub progress_duration_s: Option<f64>,
 }
 
 impl PlannedCommand {
@@ -19,7 +22,14 @@ impl PlannedCommand {
             program: program.into(),
             args: Vec::new(),
             env: Vec::new(),
+            progress_duration_s: None,
         }
+    }
+
+    /// Mark this command as reporting ffmpeg progress for `duration_s` seconds.
+    pub fn with_progress(mut self, duration_s: f64) -> Self {
+        self.progress_duration_s = Some(duration_s);
+        self
     }
 
     pub fn arg(mut self, a: impl Into<String>) -> Self {

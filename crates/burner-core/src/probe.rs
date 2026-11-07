@@ -1,6 +1,7 @@
 //! Input analysis via `ffprobe -print_format json`.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -23,9 +24,17 @@ pub struct VideoInfo {
     pub fps: f64,
     pub video_codec: String,
     pub has_audio: bool,
+    /// Recording date from the container metadata, if present.
+    pub recorded: Option<SystemTime>,
 }
 
 impl VideoInfo {
+    /// Recording date, falling back to the file's modification time.
+    pub fn date_key(&self) -> Option<SystemTime> {
+        self.recorded
+            .or_else(|| crate::inputs::modified(&self.path))
+    }
+
     /// Placeholder used for dry runs when files or ffprobe are not available.
     pub fn assumed(path: &Path, duration_s: f64) -> Self {
         Self {
@@ -37,6 +46,7 @@ impl VideoInfo {
             fps: 25.0,
             video_codec: "?".into(),
             has_audio: true,
+            recorded: None,
         }
     }
 }
@@ -113,7 +123,88 @@ pub fn parse_ffprobe_json(path: &Path, json: &str) -> Result<VideoInfo> {
         fps,
         video_codec: video["codec_name"].as_str().unwrap_or("?").to_string(),
         has_audio,
+        recorded: recording_date(&v["format"]["tags"], &video["tags"]),
     })
+}
+
+/// iPhones store local time with offset in `com.apple.quicktime.creationdate`
+/// (preferred); most cameras write UTC `creation_time`.
+fn recording_date(format_tags: &Value, stream_tags: &Value) -> Option<SystemTime> {
+    [
+        &format_tags["com.apple.quicktime.creationdate"],
+        &format_tags["creation_time"],
+        &stream_tags["creation_time"],
+    ]
+    .iter()
+    .find_map(|v| v.as_str().and_then(parse_iso8601))
+}
+
+/// Parses `2025-07-14T10:22:33[.ffffff][Z|+0200|+02:00]` (also with a space
+/// instead of `T`). Dates before 1990 are treated as missing – encoders
+/// often write the epoch when they know nothing.
+pub fn parse_iso8601(s: &str) -> Option<SystemTime> {
+    let s = s.trim();
+    let b = s.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b' ') {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, se) = (num(11..13)?, num(14..16)?, num(17..19)?);
+
+    let mut rest = &s[19..];
+    if let Some(frac) = rest.strip_prefix('.') {
+        rest = frac.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    let offset = match rest.chars().next() {
+        None | Some('Z') => 0,
+        Some(sign @ ('+' | '-')) => {
+            let digits: String = rest[1..].chars().filter(char::is_ascii_digit).collect();
+            let hh: i64 = digits.get(0..2)?.parse().ok()?;
+            let mm: i64 = digits.get(2..4).and_then(|m| m.parse().ok()).unwrap_or(0);
+            let o = hh * 3600 + mm * 60;
+            if sign == '-' {
+                -o
+            } else {
+                o
+            }
+        }
+        _ => return None,
+    };
+
+    let secs = days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se - offset;
+    (secs >= 631_152_000).then(|| UNIX_EPOCH + Duration::from_secs(secs as u64))
+}
+
+/// `2025-07-14 08:22` (UTC).
+pub fn format_date(t: SystemTime) -> String {
+    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", s / 3600, s / 60 % 60)
+}
+
+/// Inverse of [`days_from_civil`].
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// 16:9 if most of the playing time is wide, else 4:3.
@@ -171,7 +262,9 @@ mod tests {
          "side_data_list":[{"side_data_type":"Display Matrix","rotation":-90}]},
         {"index":1,"codec_name":"aac","codec_type":"audio","sample_rate":"48000","channels":2}
       ],
-      "format": {"duration":"62.400000"}
+      "format": {"duration":"62.400000", "tags": {
+        "creation_time": "2025-07-14T08:22:40.000000Z",
+        "com.apple.quicktime.creationdate": "2025-07-14T10:22:33+0200"}}
     }"#;
 
     const ANAMORPHIC_PAL_NO_AUDIO: &str = r#"{
@@ -192,6 +285,35 @@ mod tests {
         assert!((i.duration_s - 62.4).abs() < 1e-6);
         assert!(i.has_audio);
         assert_eq!(i.video_codec, "h264");
+        // Apple local time 10:22:33+02:00 wins over creation_time 08:22:40Z
+        assert_eq!(i.recorded, parse_iso8601("2025-07-14T08:22:33Z"));
+    }
+
+    #[test]
+    fn iso8601_variants() {
+        let y2k = Some(UNIX_EPOCH + Duration::from_secs(946_684_800));
+        assert_eq!(parse_iso8601("2000-01-01T00:00:00Z"), y2k);
+        assert_eq!(parse_iso8601("2000-01-01 00:00:00"), y2k);
+        assert_eq!(parse_iso8601("2000-01-01T00:00:00.123456Z"), y2k);
+        assert_eq!(parse_iso8601("2000-01-01T02:00:00+0200"), y2k);
+        assert_eq!(parse_iso8601("2000-01-01T02:30:00+02:30"), y2k);
+        assert_eq!(parse_iso8601("1999-12-31T19:00:00-05:00"), y2k);
+        // encoder placeholder and garbage → missing
+        assert_eq!(parse_iso8601("1970-01-01T00:00:00.000000Z"), None);
+        assert_eq!(parse_iso8601("gestern"), None);
+    }
+
+    #[test]
+    fn date_roundtrip() {
+        for s in [
+            "2000-01-01 00:00",
+            "2024-02-29 23:59",
+            "2025-07-14 08:22",
+            "1999-12-31 12:00",
+        ] {
+            let t = parse_iso8601(&format!("{}:00Z", s.replace(' ', "T"))).unwrap();
+            assert_eq!(format_date(t), s);
+        }
     }
 
     #[test]

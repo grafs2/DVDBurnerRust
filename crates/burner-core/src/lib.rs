@@ -11,6 +11,7 @@ pub mod error;
 pub mod image;
 #[cfg(windows)]
 mod imapi2;
+pub mod inputs;
 pub mod job;
 pub mod pipeline;
 pub mod probe;

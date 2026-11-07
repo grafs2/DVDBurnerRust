@@ -32,6 +32,9 @@ pub struct MediaInfo {
     pub appendable: bool,
     /// Rewritable medium (CD-RW, DVD±RW, BD-RE, DVD-RAM).
     pub rewritable: bool,
+    /// Can be overwritten in place without erasing (DVD+RW, BD-RE, DVD-RAM,
+    /// DVD-RW in restricted overwrite mode).
+    pub overwritable: bool,
     pub write_protected: bool,
     pub total_bytes: u64,
     pub free_bytes: u64,
@@ -46,6 +49,8 @@ impl MediaInfo {
             "schreibgeschützt"
         } else if self.blank {
             "leer"
+        } else if self.overwritable {
+            "überschreibbar"
         } else if self.appendable {
             "teilweise beschrieben"
         } else {
@@ -62,9 +67,57 @@ pub struct BurnOptions {
     pub speed: Option<u32>,
 }
 
+/// Phase of a running burn, as reported by the backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BurnPhase {
+    ValidatingMedia,
+    FormattingMedia,
+    InitializingHardware,
+    CalibratingPower,
+    Writing,
+    Finalizing,
+    Verifying,
+    Completed,
+}
+
+impl BurnPhase {
+    /// German UI text.
+    pub fn label(self) -> &'static str {
+        match self {
+            BurnPhase::ValidatingMedia => "Medium prüfen",
+            BurnPhase::FormattingMedia => "Medium formatieren",
+            BurnPhase::InitializingHardware => "Laufwerk vorbereiten",
+            BurnPhase::CalibratingPower => "Laser kalibrieren",
+            BurnPhase::Writing => "Schreiben",
+            BurnPhase::Finalizing => "Disc abschliessen",
+            BurnPhase::Verifying => "Verifizieren",
+            BurnPhase::Completed => "Fertig",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BurnProgress {
+    pub phase: BurnPhase,
+    /// Only known while writing (0.0 – 1.0).
+    pub fraction: Option<f64>,
+    pub elapsed_s: u32,
+    /// Estimated remaining time, if the backend knows it.
+    pub remaining_s: Option<u32>,
+}
+
+/// Progress callback. Backends may call it from another thread.
+pub type ProgressFn = std::sync::Arc<dyn Fn(BurnProgress) + Send + Sync>;
+
 pub trait Burner {
     fn list_drives(&self) -> Result<Vec<DriveInfo>>;
-    fn burn_image(&self, drive: &DriveInfo, image: &Path, opts: &BurnOptions) -> Result<()>;
+    fn burn_image(
+        &self,
+        drive: &DriveInfo,
+        image: &Path,
+        opts: &BurnOptions,
+        on_progress: ProgressFn,
+    ) -> Result<()>;
     /// Erase a rewritable medium (quick erase unless `full`).
     fn erase(&self, drive: &DriveInfo, full: bool) -> Result<()>;
 }
@@ -114,7 +167,13 @@ mod xorriso {
             Err(Error::NotImplemented("xorriso list_drives"))
         }
 
-        fn burn_image(&self, _d: &DriveInfo, _i: &Path, _o: &BurnOptions) -> Result<()> {
+        fn burn_image(
+            &self,
+            _d: &DriveInfo,
+            _i: &Path,
+            _o: &BurnOptions,
+            _p: ProgressFn,
+        ) -> Result<()> {
             // TODO: `xorriso -as cdrecord -v dev=<id> [-sao] <image>`.
             Err(Error::NotImplemented("xorriso burn_image"))
         }

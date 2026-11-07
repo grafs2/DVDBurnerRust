@@ -8,8 +8,10 @@ license.workspace = true
 thiserror.workspace = true
 which.workspace = true
 serde_json.workspace = true
+glob.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Storage_Imapi",

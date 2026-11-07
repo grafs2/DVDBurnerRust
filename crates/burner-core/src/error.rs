@@ -14,14 +14,22 @@ pub enum Error {
     #[error("video analysis failed: {0}")]
     ProbeFailed(String),
 
+    #[error("no files match {0}")]
+    NoMatch(String),
+
     #[error("no input given")]
     NoInput,
 
     #[error("content does not fit: needs {needed_mb} MB, medium holds {capacity_mb} MB")]
     DoesNotFit { needed_mb: u64, capacity_mb: u64 },
 
-    #[error("command `{program}` failed with exit code {code:?}")]
-    CommandFailed { program: String, code: Option<i32> },
+    #[error("{program} failed (exit code {code:?})\n{output}")]
+    CommandFailed {
+        program: String,
+        code: Option<i32>,
+        /// Last lines the tool printed.
+        output: String,
+    },
 
     #[error("burning backend not implemented yet: {0}")]
     NotImplemented(&'static str),

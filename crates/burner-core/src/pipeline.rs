@@ -51,6 +51,10 @@ pub enum Event<'a> {
         description: &'a str,
         command: Option<&'a PlannedCommand>,
     },
+    /// Progress of the current command step (0.0 – 1.0).
+    StepProgress {
+        fraction: f64,
+    },
     ImageProgress {
         done: u64,
         total: u64,
@@ -241,7 +245,9 @@ pub fn execute(plan: &Plan, runner: &Runner, on_event: &mut dyn FnMut(Event<'_>)
             description: &cmd.description,
             command: Some(cmd),
         });
-        runner.run(cmd)?;
+        runner.run(cmd, &mut |fraction| {
+            on_event(Event::StepProgress { fraction })
+        })?;
     }
     if let Some(spec) = &plan.image {
         let description = match spec.kind {
@@ -290,8 +296,18 @@ fn ffmpeg_dvd_command(
         ),
         ffmpeg,
     )
-    .args(["-y", "-hide_banner", "-nostdin", "-i"])
-    .arg(path_str(&video.path));
+    // Quiet output; machine-readable progress on stdout.
+    .args([
+        "-y",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-nostats",
+    ])
+    .args(["-progress", "pipe:1", "-i"])
+    .arg(path_str(&video.path))
+    .with_progress(video.duration_s);
     if video.has_audio {
         c = c.args(["-map", "0:v:0", "-map", "0:a:0"]);
     } else {

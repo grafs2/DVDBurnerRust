@@ -42,7 +42,9 @@ Bezug unter Windows (ohne Adminrechte):
 Cargo.toml                 Workspace
 crates/burner-core/        Bibliothek: Job-Modell, Pipeline, Tool-Erkennung, Burner-Backends
 crates/burner-cli/         CLI (`burner`) – erster Frontend, für Tests und Power-User
-(später) app/              Tauri-GUI (Rust-Backend = burner-core, Web-Frontend)
+app/ui/                    Web-Frontend der künftigen Tauri-GUI: theme.css ("Neon Horizon",
+                           Synthwave-Tokens + Komponenten) und index.html (Mockup).
+                           Vorschau: launch.json-Konfiguration "ui-mockup" (Port 8765)
 docs/                      PRD, Architektur
 ```
 
@@ -54,6 +56,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 cargo run -p burner-cli -- doctor
+start.bat <args>                                          # = cargo run -q -p burner-cli -- <args>
+cargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
 cargo run -p burner-cli -- drives
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  C:\Bilder\2025
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  --burn D: --verify C:\Bilder\2025
@@ -92,9 +96,10 @@ Rohlinge und ohne installierte Tools.
 ## Roadmap (Stand: Start)
 
 1. ✅ Projektgerüst, CLI, Tool-Erkennung, Dry-Run-Pipelines
-2. 🟡 Daten-Disc: Image bauen + brennen (Windows: IMAPI2 in `imapi2.rs` – Laufwerke,
-   ISO-Build, Brennen, Löschen implementiert; ISO-Build verifiziert, echter Brenntest
-   auf Rohling und Brenn-Fortschritt offen; xorriso-Backend noch TODO)
+2. ✅ Daten-Disc: Image bauen + brennen (Windows: IMAPI2 in `imapi2.rs` – Laufwerke,
+   ISO-Build, Brennen, Löschen). Echter Brenntest erfolgreich (ThinkPad Ultraslim
+   DVD, Stand d877d54). Offen: Brenn-Fortschritt (IMAPI2-Events) auf Rohling
+   testen; xorriso-Backend für Linux/macOS noch TODO
 3. 🟡 Video-DVD ohne Menü (Autoplay, Titel hintereinander, Kapitel alle 5 min) –
    ffprobe-Analyse, Auto-Aspect, Letter-/Pillarbox, dvdauthor-XML, VIDEO_TS-Image
    via IMAPI2FS (UDF 1.02) implementiert und unit-getestet; echter Lauf mit

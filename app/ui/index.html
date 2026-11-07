@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DVDBurner</title>
+  <!-- Mockup only: in the Tauri build these fonts are bundled locally
+       (theme.css falls back to Bahnschrift / Segoe UI without them). -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" />
+  <link rel="stylesheet" href="theme.css" />
+  <style>
+    .app {
+      height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      gap: var(--gap);
+      padding: 18px 24px 22px;
+      max-width: 1240px;
+      margin: 0 auto;
+    }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: baseline; }
+    .drive { display: flex; align-items: center; gap: 12px; }
+    .drive .select { min-width: 260px; }
+    main { display: grid; grid-template-columns: 1fr 330px; gap: var(--gap); min-height: 0; }
+    .content { display: grid; grid-template-rows: auto auto 1fr; gap: 14px; min-height: 0; }
+    .content .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .scroll { overflow: auto; min-height: 0; padding-right: 4px; }
+    aside { display: grid; gap: var(--gap); align-content: start; }
+    .settings { display: grid; gap: 12px; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .cap-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+    .cap-big { font-family: var(--font-display); font-size: 26px; color: var(--text-hi); }
+    .cap-foot { display: flex; justify-content: space-between; margin-top: 10px; font-size: 14px; color: var(--text-dim); gap: 8px; flex-wrap: wrap; }
+    footer.panel { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 28px; align-items: center; }
+    .now { display: grid; gap: 4px; }
+    .now .title { color: var(--text-hi); font-weight: 600; font-size: 17px; }
+    .actions { display: flex; gap: 12px; }
+    .btn-primary.big { padding: 16px 34px; font-size: 15px; }
+    @media (max-width: 900px) {
+      body { overflow: auto; }
+      .app { height: auto; }
+      main, footer.panel { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <div class="stars"></div>
+    <div class="sun"></div>
+    <div class="horizon"></div>
+    <div class="grid"></div>
+    <div class="scanlines"></div>
+  </div>
+
+  <div class="app">
+    <header>
+      <div class="brand">
+        <h1 class="logo">DVDBURNER</h1>
+        <span class="logo-sub">Rust</span>
+      </div>
+      <div class="drive">
+        <span class="label">Laufwerk</span>
+        <select class="select" aria-label="Laufwerk">
+          <option>D:\ ThinkPad Ultraslim DVD</option>
+        </select>
+        <span class="chip green"><span class="dot"></span>DVD-R · leer · 4.7 GB</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel edge content">
+        <div class="head">
+          <div class="tabs" role="tablist" aria-label="Disc-Typ">
+            <button class="tab" role="tab" aria-selected="false">Daten</button>
+            <button class="tab" role="tab" aria-selected="true">Video-DVD</button>
+            <button class="tab" role="tab" aria-selected="false">Blu-ray</button>
+          </div>
+          <span class="label">3 Titel · Autoplay · ohne Menü</span>
+        </div>
+
+        <div class="dropzone" id="drop">
+          <strong>VIDEOS HIERHER ZIEHEN</strong>
+          <span>oder klicken zum Auswählen – MP4, MOV, MKV, AVI …</span>
+        </div>
+
+        <ol class="tracks scroll">
+          <li class="track">
+            <span class="no">01</span>
+            <span class="thumb"></span>
+            <span>
+              <div class="name">Ferien Tessin – Tag 1.mp4</div>
+              <div class="meta">1920×1080 · 29.97 fps · H.264 · Ton</div>
+            </span>
+            <span class="chip cyan">16:9</span>
+            <span class="dur">0:42:13</span>
+          </li>
+          <li class="track">
+            <span class="no">02</span>
+            <span class="thumb portrait"></span>
+            <span>
+              <div class="name">Lido Locarno (Handy).mov</div>
+              <div class="meta">1080×1920 · 30 fps · HEVC · ohne Ton → Stille ergänzt</div>
+            </span>
+            <span class="chip pink">Hochkant</span>
+            <span class="dur">0:03:47</span>
+          </li>
+          <li class="track">
+            <span class="no">03</span>
+            <span class="thumb classic"></span>
+            <span>
+              <div class="name">Hochzeit 1998 (digitalisiert).avi</div>
+              <div class="meta">720×576 · 25 fps · DV · Ton</div>
+            </span>
+            <span class="chip yellow">4:3</span>
+            <span class="dur">1:12:05</span>
+          </li>
+        </ol>
+      </section>
+
+      <aside>
+        <section class="panel settings">
+          <h2>Disc</h2>
+          <label class="field">
+            <span class="label">Titel</span>
+            <input class="input" value="Ferien 2025" />
+          </label>
+          <div class="row2">
+            <label class="field">
+              <span class="label">Medium</span>
+              <select class="select"><option>DVD-5 · 4.7 GB</option><option>DVD-9 · 8.5 GB</option></select>
+            </label>
+            <label class="field">
+              <span class="label">Format</span>
+              <select class="select"><option>Auto (16:9)</option><option>16:9</option><option>4:3</option></select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="label">Kapitel</span>
+            <select class="select"><option>alle 5 Minuten</option><option>alle 10 Minuten</option><option>keine</option></select>
+          </label>
+        </section>
+
+        <section class="panel">
+          <div class="cap-head">
+            <span class="label">Kapazität</span>
+            <span class="chip green">passt</span>
+          </div>
+          <div class="cap-big">1:58:05 <span class="label">/ DVD-5</span></div>
+          <div class="meter" style="margin-top:10px" role="meter" aria-valuenow="93" aria-valuemin="0" aria-valuemax="100" aria-label="Belegung">
+            <div class="fill" style="width:93%"></div>
+          </div>
+          <div class="cap-foot">
+            <span class="mono">4 940 kbit/s</span>
+            <span>Qualität: <span class="neon-cyan">gut</span></span>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="panel edge">
+      <div class="now">
+        <span class="label">Läuft · Schritt 2 von 5</span>
+        <span class="title">Lido Locarno (Handy).mov → MPEG-2</span>
+        <div class="progress">
+          <div class="bar"><div class="fill" id="fill" style="width:62%"></div></div>
+          <span class="mono" id="pct" style="color:var(--text-dim)">62 % · noch 0:41</span>
+        </div>
+      </div>
+      <ol class="steps">
+        <li class="step done"><span class="icon">✓</span><span class="text">Titel 1 umwandeln</span><span class="mono">4:12</span></li>
+        <li class="step active"><span class="icon"><span class="dot pulse"></span></span><span class="text">Titel 2 umwandeln</span><span class="mono" id="steppct">62 %</span></li>
+        <li class="step"><span class="icon">3</span><span class="text">Titel 3 umwandeln · DVD-Struktur · Image</span><span class="mono"></span></li>
+      </ol>
+      <div class="actions">
+        <button class="btn">Nur ISO</button>
+        <button class="btn btn-primary big">Brennen</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // Mockup interactions only.
+    document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(o => o.setAttribute('aria-selected', o === t));
+    }));
+    const drop = document.getElementById('drop');
+    ['dragenter', 'dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('dragover'); }));
+    ['dragleave', 'drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('dragover'); }));
+    let p = 62;
+    setInterval(() => {
+      p = p >= 100 ? 0 : p + 1;
+      document.getElementById('fill').style.width = p + '%';
+      document.getElementById('steppct').textContent = p + ' %';
+      document.getElementById('pct').textContent = p + ' % · noch 0:' + String(Math.max(0, Math.round((100 - p) * 0.66))).padStart(2, '0');
+    }, 400);
+  </script>
+</body>
+</html>

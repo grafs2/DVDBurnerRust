@@ -13,3 +13,4 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 which = "7"
 serde_json = "1"
+glob = "0.3"

@@ -1,6 +1,12 @@
 # CHG-001 – MSIX-Testpaket bauen und lokal testen
 
-**Status:** 🟡 signiertes Testpaket bereit, Test auf privatem PC offen
+**Status:** 🟡 auf privatem PC installiert, Video-DVD gebrannt und am TV abgespielt;
+restliche Checkliste offen
+
+**Ergebnis privater PC (07.11.2026):** MSIX mit `install-test.ps1` installiert, App läuft im
+Container inkl. Tools und IMAPI2 – Video-DVD gebrannt, spielt am TV. Gefunden: Layout am
+Fensterrand abgeschnitten → behoben (Layout passt sich an, Fenster wird bei zu kleinem
+Bildschirm maximiert).
 
 ## Stand (07.11.2026)
 - `packaging/msix/`: Manifest, Logos, `build-msix.ps1` → `target\msix\DVDBurner_0.1.0.0_x64.msix`

@@ -155,8 +155,10 @@ mitdenken:
    Grösse); «Nur ISO» (Speichern-Dialog) und «Brennen» (Bestätigungsdialog) mit Schritt-
    Fortschritt, Restzeit und Abbrechen (ausser während des Brennens). Jobs laufen in
    `app/src-tauri/src/job.rs`, Arbeitsordner `%TEMP%\DVDBurner\job-*` wird immer entfernt.
-   ISO-Lauf + Abbrechen in der echten App getestet; **Brennen aus der GUI noch nicht auf
-   Rohling getestet**. Neu: Blu-ray-Tab, ISO-Tab (fertige .iso brennen), «Löschen»-Knopf
+   ISO-Lauf + Abbrechen in der echten App getestet; **Video-DVD aus der installierten
+   MSIX-App auf Rohling gebrannt und am TV abgespielt** (privater PC, 07.11.2026). Layout
+   passt sich dem Fenster an (min. 900×560, nie Seiten-Scrollen; zu kleiner Bildschirm →
+   Fenster wird beim Start maximiert, sonst zentriert). Neu: Blu-ray-Tab, ISO-Tab (fertige .iso brennen), «Löschen»-Knopf
    für RW-Medien (schnell/vollständig, Bestätigung), Speicherplatz-Check vor dem Start.
    Blu-ray-Zusammenfassung, ISO-Tab und DVD-Regression in der echten App geprüft;
    Löschen nur im Browser-Mock getestet.

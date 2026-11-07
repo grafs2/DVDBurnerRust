@@ -11,44 +11,54 @@
     href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" />
   <link rel="stylesheet" href="theme.css" />
   <style>
+    /* The whole app always fits the window: no page scrolling, ever
+       (clip also blocks programmatic scrolling, e.g. by focus()). */
+    html, body { overflow: clip; }
     .app {
       height: 100vh;
+      width: 100%;
       display: grid;
-      grid-template-rows: auto 1fr auto;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
       gap: var(--gap);
       padding: 18px 24px 22px;
       max-width: 1240px;
       margin: 0 auto;
     }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    .brand { display: flex; align-items: baseline; }
-    .drive { display: flex; align-items: center; gap: 12px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
+    .brand { display: flex; align-items: baseline; flex: none; }
+    .drive { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 0 1 auto; }
     .player { display: flex; align-items: center; gap: 8px; margin-right: auto; margin-left: 18px; padding: 5px 10px;
+      min-width: 0; flex: 0 1 auto;
       border: 1px solid var(--panel-border); border-radius: var(--radius-s); background: rgba(7, 2, 15, 0.55); }
     .player button { width: 26px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: none;
       color: var(--text-dim); font-size: 13px; line-height: 1; cursor: pointer; }
     .player button:hover, .player button:focus-visible { color: var(--neon-cyan); border-color: var(--neon-cyan); outline: none; }
     .player.playing #mp-play { color: var(--neon-pink); text-shadow: var(--glow-text-pink); }
     .player canvas { display: block; width: 64px; height: 22px; }
-    .player .song { width: 150px; overflow: hidden; white-space: nowrap; font-family: var(--font-mono); font-size: 13px;
+    .player .song { flex: 0 1 150px; width: 150px; min-width: 0; overflow: hidden; white-space: nowrap; font-family: var(--font-mono); font-size: 13px;
       color: var(--text-dim); }
     .player .song span { display: inline-block; }
     .player.playing .song { color: var(--neon-cyan); }
     .player.playing .song span.scroll { padding-left: 100%; animation: marquee var(--marquee, 10s) linear infinite; }
     @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-100%); } }
-    @media (max-width: 1180px) { .player .song { width: 90px; } }
-    .drive .select { min-width: 260px; }
-    main { display: grid; grid-template-columns: 1fr 330px; gap: var(--gap); min-height: 0; }
+    .player canvas, .player button { flex: none; }
+    .drive .select { width: 260px; min-width: 150px; flex: 0 1 260px; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 27vw, 330px); gap: var(--gap); min-height: 0; }
+    .content, aside, footer.panel { min-width: 0; }
     .content { display: grid; grid-template-rows: auto auto 1fr; gap: 14px; min-height: 0; }
     .content .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
     .scroll { overflow: auto; min-height: 0; padding-right: 4px; }
-    aside { display: grid; gap: var(--gap); align-content: start; min-height: 0; overflow-y: auto; padding-right: 2px; }
+    aside { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; min-height: 0;
+      overflow-x: hidden; overflow-y: auto; padding-right: 2px; }
     .settings { display: grid; gap: 10px; }
-    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .field { min-width: 0; }
+    .field > .select, .field > .input { width: 100%; min-width: 0; }
     .cap-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
     .cap-big { font-family: var(--font-display); font-size: 26px; color: var(--text-hi); }
     .cap-foot { display: flex; justify-content: space-between; margin-top: 10px; font-size: 14px; color: var(--text-dim); gap: 8px; flex-wrap: wrap; }
-    footer.panel { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 28px; align-items: center; }
+    footer.panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 28px; align-items: center; }
     .now { display: grid; gap: 4px; }
     .now .title { color: var(--text-hi); font-weight: 600; font-size: 17px; }
     .actions { display: flex; gap: 12px; }
@@ -123,10 +133,27 @@
     footer.failed .progress .fill { background: var(--sun-red); box-shadow: none; }
     footer.failed #pct { color: var(--sun-red) !important; }
     .linkbtn { background: none; border: none; padding: 0; color: var(--neon-cyan); cursor: pointer; font: inherit; text-decoration: underline; }
-    @media (max-width: 900px) {
-      body { overflow: auto; }
-      .app { height: auto; }
-      main, footer.panel { grid-template-columns: 1fr; }
+    /* Smaller windows (min. 900 × 560): tighter spacing, fewer extras. */
+    @media (max-width: 1180px) {
+      .app { padding: 14px 16px 16px; }
+      .player .song { flex-basis: 90px; }
+      header { gap: 10px; }
+      .drive { gap: 8px; }
+      footer.panel { gap: 18px; }
+    }
+    @media (max-width: 1040px) {
+      .drive > .label, .player .song { display: none; }
+      .player { margin-left: 10px; }
+      .btn-primary.big { padding: 14px 22px; }
+    }
+    @media (max-height: 720px) {
+      .app { padding-top: 10px; padding-bottom: 12px; }
+      .steps { max-height: 70px; }
+    }
+    /* Small windows: the plan steps in the footer give way to the list. */
+    @media (max-width: 1040px), (max-height: 660px) {
+      footer.panel { grid-template-columns: minmax(0, 1fr) auto; padding-top: 14px; padding-bottom: 14px; }
+      footer.panel .steps { display: none; }
     }
   </style>
 </head>

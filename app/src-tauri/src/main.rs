@@ -24,6 +24,7 @@ use burner_core::{bluray, capacity, inputs, menu, menu_theme};
 use serde::Serialize;
 
 mod job;
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 /// Drive as sent to the frontend.
@@ -612,9 +613,37 @@ fn reveal(path: String) -> Result<(), String> {
     }
 }
 
+/// The default window (1280×820) does not fit small or strongly scaled screens
+/// (e.g. 1366×768 at 125 %): then it would hang over the screen edge. Maximise
+/// it in that case, otherwise centre it on its monitor.
+fn fit_to_screen(win: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let monitor = match win.current_monitor()? {
+        Some(m) => m,
+        None => match win.primary_monitor()? {
+            Some(m) => m,
+            None => return Ok(()),
+        },
+    };
+    let area = monitor.work_area().size;
+    let outer = win.outer_size()?;
+    if outer.width > area.width || outer.height > area.height {
+        win.maximize()
+    } else {
+        win.center()
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Err(e) = fit_to_screen(&win) {
+                    eprintln!("fit window to screen: {e}");
+                }
+            }
+            Ok(())
+        })
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_drives,

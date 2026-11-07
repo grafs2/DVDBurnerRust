@@ -47,6 +47,67 @@ pub fn dvd_quality_hint(video_kbps: u32) -> &'static str {
     }
 }
 
+/// Blu-ray: peak video bitrate (`-maxrate`), kbit/s. Far below the 40 Mbit/s
+/// BD limit so that every player keeps up.
+pub const BD_MAX_VIDEO_KBPS: u32 = 30_000;
+/// Highest average video bitrate for Blu-ray (H.264 1080, visually lossless
+/// for camera footage).
+pub const BD_MAX_AVG_VIDEO_KBPS: u32 = 18_000;
+/// Minimum sensible Blu-ray video bitrate.
+pub const BD_MIN_VIDEO_KBPS: u32 = 4_000;
+/// AC3 stereo audio bitrate used for Blu-ray, kbit/s.
+pub const BD_AUDIO_KBPS: u32 = 320;
+/// M2TS packetisation + filesystem overhead is larger than on DVD.
+const BD_OVERHEAD: f64 = 0.08;
+
+/// Video bitrate (kbit/s) so that `total_seconds` fit on a Blu-ray `media`.
+pub fn bluray_video_bitrate_kbps(total_seconds: f64, media: MediaSize) -> Option<u32> {
+    if total_seconds <= 0.0 {
+        return Some(BD_MAX_AVG_VIDEO_KBPS);
+    }
+    let usable_bits = media.capacity_bytes() as f64 * (1.0 - BD_OVERHEAD) * 8.0;
+    let video = usable_bits / total_seconds / 1000.0 - BD_AUDIO_KBPS as f64;
+    if video < BD_MIN_VIDEO_KBPS as f64 {
+        return None;
+    }
+    Some((video as u32).min(BD_MAX_AVG_VIDEO_KBPS))
+}
+
+/// Expected picture quality for a Blu-ray video bitrate (German UI text).
+pub fn bluray_quality_hint(video_kbps: u32) -> &'static str {
+    match video_kbps {
+        14_000.. => "sehr gut",
+        9_000..=13_999 => "gut",
+        6_000..=8_999 => "mittel – bei viel Bewegung Artefakte möglich",
+        _ => "mässig – BD-50 oder zwei Discs empfohlen",
+    }
+}
+
+/// Capacity check for a Blu-ray, analogous to [`dvd_estimate`].
+pub fn bluray_estimate(total_s: f64, media: MediaSize) -> DvdEstimate {
+    let cap = media.capacity_bytes() as f64;
+    let video_kbps = bluray_video_bitrate_kbps(total_s, media);
+    let (used_fraction, quality) = match video_kbps {
+        Some(v) => {
+            let bytes = total_s * (v + BD_AUDIO_KBPS) as f64 * 1000.0 / 8.0 / (1.0 - BD_OVERHEAD);
+            (bytes / cap, bluray_quality_hint(v))
+        }
+        None => {
+            let kbps = (BD_MIN_VIDEO_KBPS + BD_AUDIO_KBPS) as f64;
+            (
+                total_s * kbps * 1000.0 / 8.0 / (1.0 - BD_OVERHEAD) / cap,
+                "passt nicht",
+            )
+        }
+    };
+    DvdEstimate {
+        total_s,
+        video_kbps,
+        used_fraction,
+        quality,
+    }
+}
+
 /// Capacity check for a video DVD, for live display while titles are added.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DvdEstimate {
@@ -122,6 +183,24 @@ mod tests {
         assert_eq!(short.quality, "sehr gut");
         let long = dvd_estimate(8.0 * 3600.0, MediaSize::Dvd5);
         assert!(!long.fits() && long.used_fraction > 1.0);
+    }
+
+    #[test]
+    fn bluray_bitrates() {
+        // Two hours on BD-25: well above DVD quality.
+        let kbps = bluray_video_bitrate_kbps(2.0 * 3600.0, MediaSize::Bd25).unwrap();
+        assert!(kbps > 20_000 || kbps == BD_MAX_AVG_VIDEO_KBPS, "{kbps}");
+        let six = bluray_video_bitrate_kbps(6.0 * 3600.0, MediaSize::Bd25).unwrap();
+        assert!((7_000..10_000).contains(&six), "{six}");
+        assert_eq!(
+            bluray_video_bitrate_kbps(20.0 * 3600.0, MediaSize::Bd25),
+            None
+        );
+        let e = bluray_estimate(6.0 * 3600.0, MediaSize::Bd25);
+        assert!(
+            e.fits() && e.used_fraction > 0.95 && e.used_fraction <= 1.0,
+            "{e:?}"
+        );
     }
 
     #[test]

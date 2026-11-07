@@ -53,6 +53,13 @@ pub enum Error {
     #[error("{0}")]
     Platform(String),
 
+    #[error("not enough disk space on {path}: needs {needed_mb} MB, {free_mb} MB free")]
+    NoSpace {
+        path: String,
+        needed_mb: u64,
+        free_mb: u64,
+    },
+
     #[error("abgebrochen")]
     Cancelled,
 

@@ -4,9 +4,11 @@
 //! produce [`command::PlannedCommand`]s which a [`runner::Runner`] executes (or
 //! prints, in dry-run mode).
 
+pub mod bluray;
 pub mod burn;
 pub mod capacity;
 pub mod command;
+pub mod disk;
 pub mod error;
 pub mod image;
 #[cfg(windows)]

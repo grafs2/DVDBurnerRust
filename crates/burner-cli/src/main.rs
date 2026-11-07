@@ -8,13 +8,13 @@ use anyhow::{bail, Context, Result};
 use burner_core::burn::{
     default_burner, select_drive, BurnOptions, BurnPhase, BurnProgress, DriveInfo, ProgressFn,
 };
-use burner_core::capacity;
 use burner_core::inputs::{self, SortOrder};
 use burner_core::job::{AspectRatio, DiscJob, DiscKind, MediaSize};
 use burner_core::pipeline::{self, Event, Plan, Planner};
 use burner_core::probe::{self, VideoInfo};
 use burner_core::runner::Runner;
 use burner_core::tools::{Tool, Toolbox};
+use burner_core::{bluray, capacity};
 use clap::{Parser, Subcommand, ValueEnum};
 use progress::Bar;
 
@@ -89,14 +89,29 @@ enum Cmd {
         /// Videos in playing order; wildcards like `*.mp4` are expanded.
         inputs: Vec<PathBuf>,
     },
-    /// Create a Blu-ray image (no menu).
+    /// Create a Blu-ray image (no menu, autoplay, 1080 H.264 + AC3).
     Bluray {
         #[arg(long, default_value = "BLURAY")]
         title: String,
         #[arg(long, value_enum, default_value_t = Media::Bd25)]
         media: Media,
+        /// Chapter interval in minutes (0 = only at title starts).
+        #[arg(long, default_value_t = 5)]
+        chapters: u32,
+        /// Assumed total duration in seconds for dry runs without ffprobe.
+        #[arg(long)]
+        duration: Option<f64>,
+        /// Keep intermediate files (H.264/AC3 titles) in the work directory.
+        #[arg(long)]
+        keep_work: bool,
         #[arg(long, short)]
         out: PathBuf,
+        #[command(flatten)]
+        burn: BurnArgs,
+        /// Order of wildcard matches (explicit files keep their position).
+        #[arg(long, value_enum, default_value_t = Sort::Name)]
+        sort: Sort,
+        /// Videos in playing order; wildcards like `*.mp4` are expanded.
         inputs: Vec<PathBuf>,
     },
     /// Burn an existing image file.
@@ -286,18 +301,40 @@ fn main() -> Result<()> {
         Cmd::Bluray {
             title,
             media,
+            chapters,
+            duration,
+            keep_work,
             out,
+            burn: b,
+            sort,
             inputs,
         } => {
+            let videos = analyze_all(&tb, &inputs, duration, dry, sort.into())?;
+            print_videos(&videos);
             let job = DiscJob {
-                kind: DiscKind::BluRay { title },
+                kind: DiscKind::BluRay {
+                    title,
+                    chapter_minutes: chapters,
+                },
                 media: media.into(),
-                inputs,
+                inputs: videos.iter().map(|v| v.path.clone()).collect(),
                 work_dir: cli.work_dir,
                 image: out,
             };
-            let plan = Planner::new(&tb, dry).plan(&job, &[])?;
-            run_plan(&plan, dry)
+            let plan = Planner::new(&tb, dry).plan(&job, &videos)?;
+            if let Some(kbps) = plan.video_kbps {
+                println!(
+                    "Blu-ray: {} – Video {kbps} kbit/s, Qualität: {}
+",
+                    bluray::choose_bd_format(&videos).label(),
+                    capacity::bluray_quality_hint(kbps)
+                );
+            }
+            run_plan(&plan, dry)?;
+            if !dry && !keep_work {
+                pipeline::remove_temp(&plan);
+            }
+            burn_after(&b, &job.image, dry)
         }
     }
 }

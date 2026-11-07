@@ -1,19 +1,18 @@
 @echo off
-rem DVDBurnerRust starten: alle Argumente gehen an `burner`.
-rem   start.bat drives
+rem DVDBurnerRust starten.
+rem   start.bat                    -> App (GUI) starten, z. B. per Doppelklick
+rem   start.bat drives             -> Kommandozeile: alle Argumente gehen an `burner`
 rem   start.bat dvd --title Ferien -o ferien.iso "C:\Videos\*.mp4"
 rem   start.bat burn --drive D: --verify ferien.iso
-rem Ohne Argumente (z. B. Doppelklick): Hilfe und Tool-Check, Fenster bleibt offen.
+rem Der erste Build der App dauert einige Minuten.
 
 setlocal
 cd /d "%~dp0"
 
 if "%~1"=="" (
-    cargo run -q -p burner-cli -- --help
-    echo.
-    cargo run -q -p burner-cli -- doctor
-    echo.
-    pause
+    echo DVDBurner wird gestartet ...
+    cargo run -q -p burner-gui
+    if errorlevel 1 pause
     exit /b 0
 )
 

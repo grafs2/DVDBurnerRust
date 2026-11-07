@@ -44,8 +44,14 @@
     .content.has-tracks .dropzone { padding: 12px; }
     .content.has-tracks .dropzone span { display: none; }
     .btn-primary.big { padding: 16px 34px; font-size: 15px; }
-    .app[data-tab="dvd"] .data-only, .app[data-tab="data"] .dvd-only,
-    .app[data-tab="bluray"] .data-only { display: none !important; }
+    .app:not([data-tab="data"]) .data-only,
+    .app:not([data-tab="dvd"]) .dvd-only,
+    .app:not([data-tab="dvd"]):not([data-tab="bluray"]) .video-only,
+    .app[data-tab="iso"] .no-iso,
+    .app[data-tab="iso"] #btn-iso:not(.cancel) { display: none !important; }
+    .modal .choice { display: grid; gap: 8px; margin: 6px 0 4px; }
+    .modal .choice label { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+    .modal .choice input { accent-color: var(--neon-pink); }
     .check { display: flex; align-items: center; gap: 10px; font-size: 15px; cursor: pointer; }
     .check input { width: 18px; height: 18px; accent-color: var(--neon-pink); }
     .now .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -85,6 +91,7 @@
           <option>Suche Laufwerke …</option>
         </select>
         <span class="chip dim" id="media"><span class="dot pulse"></span>…</span>
+        <button class="chip pink" id="erase" type="button" hidden title="Wiederbeschreibbare Disc löschen">Löschen</button>
         <button class="chip dim" id="tools" type="button" title="Externe Werkzeuge">Tools …</button>
       </div>
     </header>
@@ -96,11 +103,12 @@
             <button class="tab" role="tab" aria-selected="false" data-tab="data">Daten</button>
             <button class="tab" role="tab" aria-selected="true" data-tab="dvd">Video-DVD</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="bluray">Blu-ray</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="iso">ISO</button>
           </div>
           <div class="sortbar">
             <span class="label" id="listinfo"></span>
-            <button class="btn small dvd-only" id="sort-name" type="button" title="Nach Dateiname sortieren (Tag 2 vor Tag 10)">A–Z</button>
-            <button class="btn small dvd-only" id="sort-date" type="button" title="Nach Aufnahmedatum sortieren">Datum</button>
+            <button class="btn small video-only" id="sort-name" type="button" title="Nach Dateiname sortieren (Tag 2 vor Tag 10)">A–Z</button>
+            <button class="btn small video-only" id="sort-date" type="button" title="Nach Aufnahmedatum sortieren">Datum</button>
             <button class="btn small data-only" id="add-files" type="button">+ Dateien</button>
             <button class="btn small data-only" id="add-folder" type="button">+ Ordner</button>
             <button class="btn small" id="clear" type="button" title="Alle Einträge entfernen">Leeren</button>
@@ -119,7 +127,7 @@
       <aside>
         <section class="panel settings">
           <h2>Disc</h2>
-          <label class="field">
+          <label class="field no-iso">
             <span class="label" id="title-label">Titel</span>
             <input class="input" id="title" value="" placeholder="z. B. Ferien 2025" maxlength="32" />
           </label>
@@ -137,7 +145,7 @@
               </select>
             </label>
           </div>
-          <label class="field dvd-only">
+          <label class="field video-only">
             <span class="label">Kapitel</span>
             <select class="select" id="chapters">
               <option value="5">alle 5 Minuten</option>

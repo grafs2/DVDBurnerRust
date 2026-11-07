@@ -5,13 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::capacity;
 use crate::command::PlannedCommand;
 use crate::image::{ImageKind, ImageSpec};
 use crate::job::{AspectRatio, DiscJob, DiscKind};
 use crate::probe::VideoInfo;
 use crate::runner::Runner;
 use crate::tools::{Tool, Toolbox};
+use crate::{bluray, capacity};
 use crate::{Error, Result};
 
 /// A file the pipeline writes before running commands (e.g. dvdauthor XML).
@@ -90,7 +90,10 @@ impl<'a> Planner<'a> {
                 aspect,
                 chapter_minutes,
             } => self.plan_dvd(job, videos, title, *aspect, *chapter_minutes),
-            DiscKind::BluRay { title } => self.plan_bluray(job, title),
+            DiscKind::BluRay {
+                title,
+                chapter_minutes,
+            } => self.plan_bluray(job, videos, title, *chapter_minutes),
         }
     }
 
@@ -200,25 +203,65 @@ impl<'a> Planner<'a> {
         Ok(plan)
     }
 
-    fn plan_bluray(&self, job: &DiscJob, title: &str) -> Result<Plan> {
+    fn plan_bluray(
+        &self,
+        job: &DiscJob,
+        videos: &[VideoInfo],
+        title: &str,
+        chapter_minutes: u32,
+    ) -> Result<Plan> {
+        if videos.len() != job.inputs.len() {
+            return Err(Error::ProbeFailed(format!(
+                "expected analysis for {} inputs, got {}",
+                job.inputs.len(),
+                videos.len()
+            )));
+        }
+        let total_seconds: f64 = videos.iter().map(|v| v.duration_s).sum();
+        let kbps = capacity::bluray_video_bitrate_kbps(total_seconds, job.media).ok_or(
+            Error::DoesNotFit {
+                needed_mb: (total_seconds
+                    * f64::from(capacity::BD_MIN_VIDEO_KBPS + capacity::BD_AUDIO_KBPS)
+                    / 8.0
+                    / 1000.0) as u64,
+                capacity_mb: job.media.capacity_bytes() / 1_000_000,
+            },
+        )?;
+        let ffmpeg = self.tools.resolve(Tool::Ffmpeg, self.dry_run)?;
         let tsmuxer = self.tools.resolve(Tool::TsMuxer, self.dry_run)?;
-        // TODO(roadmap 5): transcode non-compliant inputs with ffmpeg first and
-        // derive tracks from ffprobe results.
-        let meta = job.work_dir.join("bluray.meta");
-        Ok(Plan {
-            files: vec![PlannedFile {
-                path: meta.clone(),
-                contents: bluray_meta(title, &job.inputs),
-            }],
-            commands: vec![PlannedCommand::new(
-                format!("Mux Blu-ray '{title}' (BDMV + ISO)"),
-                tsmuxer,
-            )
-            .arg(path_str(&meta))
-            .arg(path_str(&job.image))],
-            temp: vec![meta],
+        let format = bluray::choose_bd_format(videos);
+
+        let mut plan = Plan {
+            video_kbps: Some(kbps),
             ..Plan::default()
-        })
+        };
+        let mut titles = Vec::new();
+        for (i, video) in videos.iter().enumerate() {
+            let out = job.work_dir.join(format!("title_{:02}.mkv", i + 1));
+            plan.commands.push(bluray::ffmpeg_bluray_command(
+                &ffmpeg, video, &out, format, kbps,
+            ));
+            plan.temp.push(out.clone());
+            titles.push(out);
+        }
+        let durations: Vec<f64> = videos.iter().map(|v| v.duration_s).collect();
+        let meta = job.work_dir.join("bluray.meta");
+        plan.files.push(PlannedFile {
+            path: meta.clone(),
+            contents: bluray::bluray_meta(
+                &volume_label(title),
+                &titles,
+                &bluray::bluray_chapters(&durations, chapter_minutes),
+            ),
+        });
+        plan.temp.push(meta.clone());
+        plan.commands.push(
+            PlannedCommand::new("Mux Blu-ray (BDMV, UDF 2.50 ISO)", tsmuxer)
+                .arg(path_str(&meta))
+                .arg(path_str(&job.image))
+                .with_percent_progress(),
+        );
+        Ok(plan)
     }
 }
 
@@ -407,22 +450,6 @@ fn xml_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
-}
-
-/// Content of a tsMuxeR meta file for a menu-less Blu-ray.
-/// Track lines are simplified; real implementation must use ffprobe results.
-pub fn bluray_meta(title: &str, inputs: &[impl AsRef<Path>]) -> String {
-    let mut s = format!(
-        "MUXOPT --no-pcr-on-video-pid --new-audio-pes --blu-ray --vbr --label=\"{}\"\n",
-        volume_label(title)
-    );
-    for (i, input) in inputs.iter().enumerate() {
-        let p = path_str(input.as_ref());
-        let join = if i == 0 { "" } else { "+" };
-        s.push_str(&format!("V_MPEG4/ISO/AVC, {join}\"{p}\", track=1\n"));
-        s.push_str(&format!("A_AC3, {join}\"{p}\", track=2\n"));
-    }
-    s
 }
 
 /// dvdauthor chapter list like `0,0:05:00,0:10:00` for a title of the given

@@ -628,3 +628,11 @@ dialog.modal .warn { color: var(--warn-amber); margin: 10px 0 0; }
   text-shadow: var(--glow-text-cyan);
 }
 .app.busy .content .track, .app.busy .dropzone { pointer-events: none; opacity: 0.75; }
+
+/* Unknown duration (e.g. erasing): sweeping bar */
+.progress .fill.indeterminate {
+  width: 35% !important;
+  animation: sweep 1.6s ease-in-out infinite;
+}
+@keyframes sweep { 0% { left: -35%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .progress .fill.indeterminate { animation: none; left: 0; } }

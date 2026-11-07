@@ -50,7 +50,8 @@ const MOCK = {
   ],
   initial_inputs: () => [],
   pick_videos: () => Object.keys(MOCK_VIDEOS).map(n => 'C:\\Videos\\' + n),
-  pick_files: ({ folders }) => folders ? ['C:\\Bilder\\2025'] : ['C:\\Dokumente\\Steuern 2024.pdf', 'C:\\Dokumente\\Lebenslauf.docx'],
+  pick_files: ({ folders, extensions }) => extensions ? ['C:\\Users\\Demo\\Videos\\Ferien.iso']
+    : folders ? ['C:\\Bilder\\2025'] : ['C:\\Dokumente\\Steuern 2024.pdf', 'C:\\Dokumente\\Lebenslauf.docx'],
   expand_inputs: ({ paths }) => paths,
   analyze_video: ({ path }) => {
     const name = path.split(/[\\/]/).pop();
@@ -66,7 +67,18 @@ const MOCK = {
   inspect_entry: ({ path }) => {
     const name = path.split(/[\\/]/).pop();
     const isDir = !/\.\w+$/.test(name);
-    return { path, name, isDir, bytes: isDir ? 1_830_000_000 : 2_400_000, files: isDir ? 812 : 1, dirs: isDir ? 14 : 0 };
+    const bytes = /\.iso$/i.test(name) ? 4_210_000_000 : isDir ? 1_830_000_000 : 2_400_000;
+    return { path, name, isDir, bytes, files: isDir ? 812 : 1, dirs: isDir ? 14 : 0 };
+  },
+  bluray_summary: ({ paths, media }) => {
+    const infos = paths.map(p => state.bluray.items.find(t => t.path === p)).filter(t => t && t.info).map(t => t.info);
+    const total = infos.reduce((s, i) => s + i.durationS, 0);
+    const cap = CAPACITY[media];
+    const kb = cap * 0.92 * 8 / Math.max(total, 1) / 1000 - 320;
+    const kbps = total === 0 ? 18000 : kb < 4000 ? null : Math.min(18000, Math.floor(kb));
+    const used = (kbps ? total * (kbps + 320) : total * 4320) * 125 / 0.92 / cap;
+    const q = !kbps ? 'passt nicht' : kbps >= 14000 ? 'sehr gut' : kbps >= 9000 ? 'gut' : 'mittel';
+    return { titles: infos.length, totalS: total, aspect: '1080i 50 (25p)', videoKbps: kbps, fits: !!kbps, usedFraction: used, quality: q, capacityBytes: cap };
   },
   dvd_summary: ({ paths, media, aspect }) => {
     const infos = paths.map(p => state.dvd.items.find(t => t.path === p)).filter(t => t && t.info).map(t => t.info);
@@ -88,16 +100,18 @@ const MOCK = {
   reveal: () => {},
   start_job: async ({ req }) => {
     mockCancel = false;
-    const steps = req.kind === 'dvd'
-      ? [...req.paths.map((p, i) => `Titel ${i + 1} umwandeln · ${p.split(/[\\/]/).pop()}`), 'DVD-Struktur erstellen', 'Image erstellen']
-      : ['Image erstellen'];
-    if (req.burn) steps.push('Brennen');
+    const titles = req.paths.map((p, i) => `Titel ${i + 1} umwandeln · ${p.split(/[\\/]/).pop()}`);
+    const steps = req.kind === 'dvd' ? [...titles, 'DVD-Struktur erstellen', 'Image erstellen']
+      : req.kind === 'bluray' ? [...titles, 'Blu-ray-Struktur + Image (tsMuxeR)']
+      : req.kind === 'erase' ? ['Disc schnell löschen']
+      : req.kind === 'iso' ? [] : ['Image erstellen'];
+    if (req.burn && req.kind !== 'erase') steps.push('Brennen');
     mockEmit('job-event', { type: 'plan', steps });
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     for (let i = 0; i < steps.length; i++) {
       mockEmit('job-event', { type: 'step', index: i });
       for (let f = 0; f <= 1.0001; f += 0.1) {
-        if (mockCancel && steps[i] !== 'Brennen') throw 'Abgebrochen.';
+        if (mockCancel && !uncancellable(steps[i])) throw 'Abgebrochen.';
         await sleep(120);
         mockEmit('job-event', { type: 'progress', fraction: Math.min(1, f), detail: steps[i] === 'Brennen' ? 'Schreiben' : null, remainingS: null });
       }
@@ -118,10 +132,18 @@ function invoke(cmd, args = {}) {
 
 const CAPACITY = { cd: 703_000_000, dvd5: 4_700_000_000, dvd9: 8_540_000_000, bd25: 25_025_000_000, bd50: 50_050_000_000 };
 const MEDIA_NAMES = { cd: 'CD', dvd5: 'DVD-5', dvd9: 'DVD-9', bd25: 'BD-25', bd50: 'BD-50' };
+const ALL_MEDIA = [['cd', 'CD · 700 MB'], ['dvd5', 'DVD-5 · 4.7 GB'], ['dvd9', 'DVD-9 · 8.5 GB'], ['bd25', 'BD-25 · 25 GB'], ['bd50', 'BD-50 · 50 GB']];
 const MEDIA_OPTIONS = {
   dvd: [['dvd5', 'DVD-5 · 4.7 GB'], ['dvd9', 'DVD-9 · 8.5 GB']],
-  data: [['cd', 'CD · 700 MB'], ['dvd5', 'DVD-5 · 4.7 GB'], ['dvd9', 'DVD-9 · 8.5 GB'], ['bd25', 'BD-25 · 25 GB'], ['bd50', 'BD-50 · 50 GB']],
+  bluray: [['bd25', 'BD-25 · 25 GB'], ['bd50', 'BD-50 · 50 GB']],
+  data: ALL_MEDIA,
+  iso: ALL_MEDIA,
 };
+/** Tools each tab needs (names as reported by `doctor`). */
+const TAB_TOOLS = { dvd: ['ffmpeg', 'ffprobe', 'dvdauthor'], bluray: ['ffmpeg', 'ffprobe', 'tsMuxeR'], data: [], iso: [] };
+const isVideoTab = () => state.tab === 'dvd' || state.tab === 'bluray';
+/** Steps that must not be interrupted. */
+const uncancellable = step => step === 'Brennen' || /löschen/i.test(step || '');
 
 function formatGB(bytes) {
   return (bytes / 1e9).toLocaleString('de-CH', { maximumFractionDigits: 1 }) + ' GB';
@@ -188,6 +210,8 @@ const state = {
   /** Per tab: list items + disc settings. */
   dvd: { items: [], title: '', media: 'dvd5', mediaTouched: false },
   data: { items: [], title: '', media: 'dvd5', mediaTouched: false },
+  bluray: { items: [], title: '', media: 'bd25', mediaTouched: false },
+  iso: { items: [], title: '', media: 'dvd5', mediaTouched: false },
   summary: null,
   /** Running job: { steps, index, stepStart:[], fraction, detail, remainingS, cancelling } */
   job: null,
@@ -231,6 +255,7 @@ function currentMedia() {
 function renderMedia() {
   const chip = $('media');
   const m = currentMedia();
+  $('erase').hidden = !(m && m.rewritable && !m.blank) || !!state.job;
   if (!m) {
     setChip(chip, 'dim', 'kein Medium');
     chip.title = 'Rohling einlegen – wird automatisch erkannt';
@@ -278,7 +303,7 @@ function suggestMediaSize() {
   const guess = k.includes('BD') ? (m.totalBytes > 30e9 ? 'bd50' : 'bd25')
     : k.includes('CD') ? 'cd'
     : m.totalBytes > 5e9 || /DL|DUAL/.test(k) ? 'dvd9' : 'dvd5';
-  for (const tab of ['dvd', 'data']) {
+  for (const tab of ['dvd', 'bluray', 'data']) {
     const t = state[tab];
     if (t.mediaTouched || !MEDIA_OPTIONS[tab].some(([v]) => v === guess)) continue;
     if (t.media !== guess) {
@@ -325,6 +350,8 @@ function toolMissing(name) {
 
 const DROP_TEXT = {
   dvd: ['VIDEOS HIERHER ZIEHEN', 'oder klicken zum Auswählen – MP4, MOV, MKV, AVI … auch ganze Ordner'],
+  bluray: ['VIDEOS HIERHER ZIEHEN', 'oder klicken zum Auswählen – wird zu 1080 H.264 für Blu-ray-Player'],
+  iso: ['ISO-IMAGE HIERHER ZIEHEN', 'oder klicken zum Auswählen – eine fertige .iso-Datei direkt brennen'],
   data: ['DATEIEN & ORDNER HIERHER ZIEHEN', 'oder klicken zum Auswählen – Ordner landen mit ihrem Inhalt auf der Disc'],
 };
 
@@ -334,12 +361,8 @@ function switchTab(tab) {
   state.result = null;
   document.querySelectorAll('.tab').forEach(o => o.setAttribute('aria-selected', o.dataset.tab === tab));
   document.querySelector('.app').dataset.tab = tab;
-  const supported = tab !== 'bluray';
-  for (const id of ['drop', 'tracks']) $(id).hidden = !supported;
-  $('soon').hidden = supported;
-  $('soon').textContent = supported ? '' : 'Blu-ray folgt nach der Video-DVD (Roadmap Schritt 5).';
   if (DROP_TEXT[tab]) [$('drop-title').textContent, $('drop-hint').textContent] = DROP_TEXT[tab];
-  $('tracks').setAttribute('aria-label', tab === 'dvd'
+  $('tracks').setAttribute('aria-label', isVideoTab()
     ? 'Titel – ziehen zum Umsortieren, Alt+Pfeil verschiebt, Entf entfernt'
     : 'Inhalt der Daten-Disc – Entf entfernt');
   renderSettings();
@@ -355,6 +378,7 @@ function renderSettings() {
   sel.value = t.media;
   $('title').value = t.title;
   $('title-label').textContent = state.tab === 'data' ? 'Disc-Name' : 'Titel';
+  $('chapters').options[2].text = state.tab === 'bluray' ? 'nur je Titel' : 'keine';
   $('title').placeholder = state.tab === 'data' ? 'z. B. Fotos 2025' : 'z. B. Ferien 2025';
 }
 
@@ -388,7 +412,7 @@ function entryMeta(t) {
 }
 
 function renderItem(t, index) {
-  const isDvd = state.tab === 'dvd';
+  const isDvd = isVideoTab();
   const li = el('li', 'track ' + t.status + (isDvd ? '' : ' static'));
   li.tabIndex = 0;
   li.dataset.path = t.path;
@@ -481,53 +505,52 @@ function moveItem(from, to) {
 
 // ---------------------------------------------------------- video items
 
-function addVideoPaths(paths) {
-  const items = state.dvd.items;
-  const known = new Set(items.map(t => t.path.toLowerCase()));
+function addVideoPaths(list, paths) {
+  const known = new Set(list.items.map(t => t.path.toLowerCase()));
   const fresh = [];
   for (const p of paths) {
     if (known.has(p.toLowerCase())) continue;
     known.add(p.toLowerCase());
     const t = { path: p, name: p.split(/[\\/]/).pop(), status: 'pending' };
-    items.push(t);
+    list.items.push(t);
     fresh.push(t);
   }
   touched();
-  if (state.tab === 'dvd') renderList();
-  for (const t of fresh) analyze(t);
+  if (cur() === list) renderList();
+  for (const t of fresh) analyze(list, t);
 }
 
-async function addVideos(paths) {
+async function addVideos(paths, list = isVideoTab() ? cur() : state.dvd) {
   if (!paths || paths.length === 0) return;
   try {
-    addVideoPaths(await invoke('expand_inputs', { paths }));
+    addVideoPaths(list, await invoke('expand_inputs', { paths }));
   } catch (e) {
     console.error('expand_inputs', e);
   }
 }
 
-async function analyze(t) {
+async function analyze(list, t) {
   try {
     const info = await analyzeQ(() => invoke('analyze_video', { path: t.path }));
-    if (!state.dvd.items.includes(t)) return; // removed meanwhile
+    if (!list.items.includes(t)) return; // removed meanwhile
     Object.assign(t, { status: 'ok', info, name: info.name || t.name });
-    loadThumb(t);
+    loadThumb(list, t);
   } catch (e) {
-    if (!state.dvd.items.includes(t)) return;
+    if (!list.items.includes(t)) return;
     t.status = 'error';
     t.error = String(e).split('\n')[0] || 'Analyse fehlgeschlagen';
   }
-  if (state.tab === 'dvd') renderList();
+  if (cur() === list) renderList();
 }
 
-async function loadThumb(t) {
+async function loadThumb(list, t) {
   try {
     const url = await thumbQ(() => invoke('thumbnail', { path: t.path }));
-    if (!state.dvd.items.includes(t)) return;
+    if (!list.items.includes(t)) return;
     t.thumb = url;
-    if (state.tab !== 'dvd') return;
+    if (cur() !== list) return;
     const li = [...$('tracks').children].find(x => x.dataset.path === t.path);
-    if (li) li.replaceWith(renderItem(t, state.dvd.items.indexOf(t)));
+    if (li) li.replaceWith(renderItem(t, list.items.indexOf(t)));
   } catch (e) {
     if (IS_TAURI) console.warn('thumbnail', t.path, e);
   }
@@ -535,9 +558,9 @@ async function loadThumb(t) {
 
 // ----------------------------------------------------------- data items
 
-function addEntries(paths) {
+function addEntries(paths, list = state.data) {
   if (!paths || paths.length === 0) return;
-  const items = state.data.items;
+  const items = list.items;
   const known = new Set(items.map(t => t.path.toLowerCase()));
   for (const p of paths) {
     if (known.has(p.toLowerCase())) continue;
@@ -547,10 +570,27 @@ function addEntries(paths) {
     invoke('inspect_entry', { path: p })
       .then(info => Object.assign(t, { status: 'ok', info, name: info.name }))
       .catch(e => Object.assign(t, { status: 'error', error: String(e).split('\n')[0] }))
-      .finally(() => { if (state.tab === 'data') renderList(); });
+      .then(() => { if (list === state.iso) suggestIsoMedia(); })
+      .finally(() => { if (cur() === list) renderList(); });
   }
   touched();
-  if (state.tab === 'data') renderList();
+  if (cur() === list) renderList();
+}
+
+/** ISO tab: exactly one image; pick the smallest medium it fits on. */
+function setIso(paths) {
+  const iso = (paths || []).find(p => /\.iso$/i.test(p));
+  if (!iso) return;
+  state.iso.items = [];
+  addEntries([iso], state.iso);
+}
+
+function suggestIsoMedia() {
+  const t = state.iso.items[0];
+  if (!t || !t.info || state.iso.mediaTouched) return;
+  const fit = ALL_MEDIA.find(([v]) => CAPACITY[v] >= t.info.bytes);
+  if (fit) state.iso.media = fit[0];
+  if (state.tab === 'iso') renderSettings();
 }
 
 /** Two entries with the same name would collide in the disc's root. */
@@ -569,14 +609,14 @@ function duplicateNames(items) {
 
 const collator = new Intl.Collator('de-CH', { numeric: true, sensitivity: 'base' });
 $('sort-name').addEventListener('click', () => {
-  state.dvd.items.sort((a, b) => collator.compare(a.name, b.name));
+  cur().items.sort((a, b) => collator.compare(a.name, b.name));
   touched();
   renderList();
 });
 $('sort-date').addEventListener('click', () => {
   // Unknown dates go to the end, ties by name.
   const key = t => (t.info && t.info.dateMs) || Infinity;
-  state.dvd.items.sort((a, b) => key(a) - key(b) || collator.compare(a.name, b.name));
+  cur().items.sort((a, b) => key(a) - key(b) || collator.compare(a.name, b.name));
   touched();
   renderList();
 });
@@ -585,8 +625,8 @@ $('clear').addEventListener('click', () => {
   touched();
   renderList();
 });
-$('add-files').addEventListener('click', async () => addEntries(await invoke('pick_files', { folders: false })));
-$('add-folder').addEventListener('click', async () => addEntries(await invoke('pick_files', { folders: true })));
+$('add-files').addEventListener('click', async () => addEntries(await invoke('pick_files', { folders: false, extensions: null })));
+$('add-folder').addEventListener('click', async () => addEntries(await invoke('pick_files', { folders: true, extensions: null })));
 
 // Keyboard: Alt+↑/↓ moves (videos), Delete removes, ↑/↓ moves focus.
 $('tracks').addEventListener('keydown', ev => {
@@ -594,7 +634,7 @@ $('tracks').addEventListener('keydown', ev => {
   if (!li || state.job) return;
   const items = cur().items;
   const i = items.findIndex(t => t.path === li.dataset.path);
-  if (ev.altKey && state.tab === 'dvd' && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+  if (ev.altKey && isVideoTab() && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
     ev.preventDefault();
     moveItem(i, i + (ev.key === 'ArrowUp' ? -1 : 1));
   } else if (ev.key === 'Delete') {
@@ -611,7 +651,7 @@ $('tracks').addEventListener('keydown', ev => {
 // by Tauri's native file drop on Windows, so rows are moved with pointer events.)
 $('tracks').addEventListener('pointerdown', ev => {
   const row = ev.target.closest('.track');
-  if (!row || state.tab !== 'dvd' || state.job || ev.button !== 0 || ev.target.closest('button')) return;
+  if (!row || !isVideoTab() || state.job || ev.button !== 0 || ev.target.closest('button')) return;
   const list = $('tracks');
   const startY = ev.clientY;
   let dragging = false;
@@ -669,7 +709,7 @@ $('tracks').addEventListener('pointerdown', ev => {
     row.classList.remove('dragging');
     list.classList.remove('sorting');
     const order = [...list.children].map(r => r.dataset.path);
-    state.dvd.items.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path));
+    cur().items.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path));
     touched();
     renderList();
   };
@@ -683,8 +723,9 @@ $('tracks').addEventListener('pointerdown', ev => {
 async function pickForTab() {
   if (state.job) return;
   try {
-    if (state.tab === 'dvd') await addVideos(await invoke('pick_videos'));
-    else if (state.tab === 'data') addEntries(await invoke('pick_files', { folders: false }));
+    if (isVideoTab()) await addVideos(await invoke('pick_videos'));
+    else if (state.tab === 'data') addEntries(await invoke('pick_files', { folders: false, extensions: null }));
+    else if (state.tab === 'iso') setIso(await invoke('pick_files', { folders: false, extensions: ['iso'] }));
   } catch (e) {
     console.error('pick', e);
   }
@@ -696,8 +737,9 @@ $('drop').addEventListener('keydown', ev => {
 
 function dropped(paths) {
   if (state.job) return;
-  if (state.tab === 'dvd') addVideos(paths);
+  if (isVideoTab()) addVideos(paths);
   else if (state.tab === 'data') addEntries(paths);
+  else if (state.tab === 'iso') setIso(paths);
 }
 
 const drop = $('drop');
@@ -721,26 +763,30 @@ if (IS_TAURI) {
 let summarySeq = 0;
 async function updateSummary() {
   if (state.tab === 'data') return updateDataSummary();
-  if (state.tab !== 'dvd') return renderIdle();
+  if (state.tab === 'iso') return updateIsoSummary();
+  const tab = state.tab;
+  const bd = tab === 'bluray';
   const seq = ++summarySeq;
-  const items = state.dvd.items;
+  const items = cur().items;
   const ok = items.filter(t => t.status === 'ok');
-  const media = state.dvd.media;
+  const media = cur().media;
   let s;
   try {
-    s = await invoke('dvd_summary', { paths: ok.map(t => t.path), media, aspect: $('aspect').value });
+    s = bd
+      ? await invoke('bluray_summary', { paths: ok.map(t => t.path), media })
+      : await invoke('dvd_summary', { paths: ok.map(t => t.path), media, aspect: $('aspect').value });
   } catch (e) {
-    console.error('dvd_summary', e);
+    console.error('summary', e);
     return;
   }
-  if (seq !== summarySeq || state.tab !== 'dvd') return; // outdated
+  if (seq !== summarySeq || state.tab !== tab) return; // outdated
   state.summary = s;
   const pending = items.filter(t => t.status === 'pending').length;
   const errors = items.filter(t => t.status === 'error').length;
 
   $('total').textContent = hms(s.totalS);
   $('capmedia').textContent = '/ ' + MEDIA_NAMES[media];
-  $('aspect').options[0].text = s.titles ? `Auto (${s.aspect})` : 'Auto';
+  if (!bd) $('aspect').options[0].text = s.titles ? `Auto (${s.aspect})` : 'Auto';
   setMeter(s.usedFraction, s.fits);
   $('quality-wrap').hidden = false;
 
@@ -753,7 +799,8 @@ async function updateSummary() {
     q.className = '';
   } else if (!s.fits) {
     setChip(fit, 'red', 'zu lang');
-    $('kbps').textContent = media === 'dvd5' ? 'DVD-9 wählen oder kürzen' : 'Titel entfernen';
+    $('kbps').textContent = media === 'dvd5' ? 'DVD-9 wählen oder kürzen'
+      : media === 'bd25' ? 'BD-50 wählen oder kürzen' : 'Titel entfernen';
     q.textContent = 'passt nicht';
     q.className = 'quality-bad';
   } else {
@@ -761,7 +808,7 @@ async function updateSummary() {
     $('kbps').textContent = `${s.videoKbps.toLocaleString('de-CH')} kbit/s`;
     q.textContent = s.quality.split(' – ')[0];
     q.title = s.quality;
-    q.className = s.videoKbps >= 4500 ? 'quality-good' : s.videoKbps >= 3000 ? 'quality-ok' : 'quality-bad';
+    q.className = /^(sehr )?gut/.test(s.quality) ? 'quality-good' : /^mittel/.test(s.quality) ? 'quality-ok' : 'quality-bad';
   }
 
   const n = items.length;
@@ -771,7 +818,7 @@ async function updateSummary() {
   $('sort-name').disabled = $('sort-date').disabled = n < 2 || !!state.job;
   $('clear').disabled = n < 1 || !!state.job;
 
-  const title = state.dvd.title.trim() || 'DVD';
+  const title = cur().title.trim() || (bd ? 'BLURAY' : 'DVD');
   state.plan = {
     ready: s.titles > 0 && s.fits && !pending && !errors,
     reason: s.titles === 0 ? (pending ? 'Videos werden analysiert …' : 'Videos hinzufügen, um zu beginnen')
@@ -780,11 +827,15 @@ async function updateSummary() {
       : !s.fits ? 'Passt nicht auf die Disc' : '',
     headline: `${title} · ${s.titles} Titel · ${hms(s.totalS)} → ${MEDIA_NAMES[media]} ${s.aspect}`,
     neededBytes: s.usedFraction * s.capacityBytes,
-    steps: s.titles ? [
+    steps: !s.titles ? [] : bd ? [
+      [`${s.titles} Titel → H.264 1920×1080`, s.videoKbps ? `${s.videoKbps} kbit/s` : ''],
+      ['Blu-ray-Struktur + ISO (tsMuxeR, UDF 2.50)', $('chapters').value === '0' ? 'Kapitel je Titel' : `Kapitel ${$('chapters').value} min`],
+      ['Brennen', ''],
+    ] : [
       [`${s.titles} Titel → MPEG-2 PAL ${s.aspect}`, s.videoKbps ? `${s.videoKbps} kbit/s` : ''],
       ['DVD-Struktur (dvdauthor)', $('chapters').value === '0' ? 'ohne Kapitel' : `Kapitel ${$('chapters').value} min`],
       ['Image (UDF 1.02) + Brennen', ''],
-    ] : [],
+    ],
   };
   renderFooter();
 }
@@ -841,6 +892,34 @@ function updateDataSummary() {
   renderFooter();
 }
 
+/** ISO tab: one existing image, burn only. */
+function updateIsoSummary() {
+  const t = state.iso.items[0];
+  const media = state.iso.media;
+  const cap = CAPACITY[media];
+  const bytes = t && t.info ? t.info.bytes : 0;
+  const fits = bytes <= cap;
+  $('total').textContent = formatSize(bytes);
+  $('capmedia').textContent = '/ ' + MEDIA_NAMES[media];
+  setMeter(bytes / cap, fits);
+  $('kbps').textContent = t ? t.name : 'keine Datei';
+  $('quality-wrap').hidden = true;
+  if (!t) setChip($('fit'), 'dim', 'leer');
+  else if (t.status === 'pending') setChip($('fit'), 'dim', 'prüfe …', true);
+  else if (!fits) setChip($('fit'), 'red', 'zu gross');
+  else setChip($('fit'), 'green', 'passt');
+  $('listinfo').textContent = t ? '1 Image' : 'Fertige .iso-Datei brennen';
+  $('clear').disabled = !t || !!state.job;
+  state.plan = {
+    ready: !!t && t.status === 'ok' && fits,
+    reason: !t ? 'ISO-Datei hinzufügen' : t.status === 'error' ? t.error : !fits ? `Zu gross für ${MEDIA_NAMES[media]}` : 'Wird geprüft …',
+    headline: t ? `${t.name} · ${formatSize(bytes)}` : '',
+    neededBytes: bytes,
+    steps: t ? [['Brennen', formatSize(bytes)]] : [],
+  };
+  renderFooter();
+}
+
 function renderIdle() {
   state.plan = { ready: false, reason: 'Noch nicht verfügbar', headline: '', steps: [] };
   $('listinfo').textContent = '';
@@ -888,27 +967,30 @@ function burnBlocker() {
 function renderActions() {
   const iso = $('btn-iso');
   const burn = $('btn-burn');
+  iso.classList.toggle('cancel', !!state.job);
   if (state.job) {
-    const burning = state.job.steps[state.job.index] === 'Brennen';
+    const step = state.job.steps[state.job.index];
+    const locked = uncancellable(step);
     iso.textContent = state.job.cancelling ? 'Breche ab …' : 'Abbrechen';
-    iso.disabled = burning || state.job.cancelling;
-    iso.title = burning ? 'Brennen kann nicht sicher abgebrochen werden' : 'Auftrag abbrechen';
-    burn.textContent = burning ? 'Brennt …' : 'Läuft …';
+    iso.disabled = locked || state.job.cancelling;
+    iso.title = locked ? 'Dieser Schritt kann nicht sicher abgebrochen werden' : 'Auftrag abbrechen';
+    burn.textContent = step === 'Brennen' ? 'Brennt …' : /löschen/i.test(step || '') ? 'Löscht …' : 'Läuft …';
     burn.disabled = true;
     return;
   }
   iso.textContent = 'Nur ISO';
   burn.textContent = 'Brennen';
   const p = state.plan || {};
-  const missing = state.tab === 'dvd' ? ['ffmpeg', 'ffprobe', 'dvdauthor'].filter(toolMissing) : [];
-  const base = state.tab === 'bluray' ? 'Blu-ray kommt später'
-    : missing.length ? `${missing.join(', ')} fehlt`
+  const missing = (TAB_TOOLS[state.tab] || []).filter(toolMissing);
+  const base = missing.length ? `${missing.join(', ')} fehlt – siehe Tool-Status oben rechts`
     : !p.ready ? p.reason : '';
   iso.disabled = !!base;
   iso.title = base || 'Image erstellen und als .iso speichern';
   const blocker = base || burnBlocker();
   burn.disabled = !!blocker;
-  burn.title = blocker || 'Image erstellen und auf die eingelegte Disc brennen';
+  burn.title = blocker || (state.tab === 'iso'
+    ? 'Image auf die eingelegte Disc brennen'
+    : 'Image erstellen und auf die eingelegte Disc brennen');
 }
 
 function renderJob() {
@@ -919,12 +1001,16 @@ function renderJob() {
   $('runtitle').textContent = j.steps[i] || 'Vorbereiten …';
   $('runtitle').title = $('runtitle').textContent;
   const pct = Math.round((j.fraction || 0) * 100);
+  const erasing = /löschen/i.test(j.steps[i] || '');
+  $('fill').classList.toggle('indeterminate', erasing);
   $('fill').style.width = pct + '%';
   let eta = '';
   const elapsed = (Date.now() - (j.stepStart[i] || Date.now())) / 1000;
   if (j.remainingS != null) eta = ` · noch ${mmss(j.remainingS)}`;
   else if (j.fraction > 0.03 && j.fraction < 1) eta = ` · noch ${mmss(elapsed / j.fraction - elapsed)}`;
-  $('pct').textContent = `${pct} %${eta}${j.detail ? ' · ' + j.detail : ''}`;
+  $('pct').textContent = erasing
+    ? `läuft seit ${mmss(elapsed)} · schnell ≈ 1–2 min, vollständig bis 1 h`
+    : `${pct} %${eta}${j.detail ? ' · ' + j.detail : ''}`;
 
   // Window of three steps around the current one.
   const from = Math.max(0, Math.min(i - 1, n - 3));
@@ -945,6 +1031,7 @@ function renderJob() {
 
 function renderResult() {
   const r = state.result;
+  $('fill').classList.remove('indeterminate');
   $('fill').style.width = r.ok ? '100%' : $('fill').style.width;
   $('runlabel').textContent = r.label;
   $('runtitle').textContent = r.text;
@@ -984,6 +1071,7 @@ listen('job-event', ev => {
 
 function setBusy(busy) {
   document.querySelector('.app').classList.toggle('busy', busy);
+  if (busy) $('erase').hidden = true;
   for (const id of ['title', 'mediasize', 'aspect', 'chapters', 'verify', 'drive']) $(id).disabled = busy;
   document.querySelectorAll('.tab, .sortbar .btn').forEach(b => { b.disabled = busy; });
 }
@@ -994,7 +1082,7 @@ function jobRequest(extra) {
   return {
     kind: tab,
     paths: t.items.map(x => x.path),
-    title: t.title.trim() || (tab === 'dvd' ? 'DVD' : 'DATEN'),
+    title: t.title.trim() || ({ dvd: 'DVD', bluray: 'BLURAY' }[tab] || 'DATEN'),
     media: t.media,
     aspect: $('aspect').value,
     chapters: Number($('chapters').value),
@@ -1013,7 +1101,9 @@ async function runJob(req) {
   try {
     const done = await invoke('start_job', { req });
     const took = mmss(done.seconds || (Date.now() - started) / 1000);
-    state.result = done.burned
+    state.result = req.kind === 'erase'
+      ? { ok: true, label: `Fertig ✓ · ${took}`, text: 'Disc gelöscht – bereit zum Brennen', detail: '' }
+      : done.burned
       ? { ok: true, label: `Fertig ✓ · ${took}`, text: 'Disc gebrannt – kann entnommen werden', detail: req.burn.verify ? 'geprüft' : '' }
       : { ok: true, label: `Fertig ✓ · ${took}`, text: `ISO gespeichert · ${formatSize(done.isoBytes)}`, detail: done.iso, iso: done.iso };
   } catch (e) {
@@ -1035,7 +1125,7 @@ $('btn-iso').addEventListener('click', async () => {
     invoke('cancel_job');
     return;
   }
-  const name = (cur().title.trim() || (state.tab === 'dvd' ? 'DVD' : 'Daten')).replace(/[\\/:*?"<>|]/g, '_');
+  const name = (cur().title.trim() || ({ dvd: 'DVD', bluray: 'Blu-ray' }[state.tab] || 'Daten')).replace(/[\\/:*?"<>|]/g, '_');
   const path = await invoke('pick_iso_path', { name });
   if (path) runJob(jobRequest({ isoPath: path }));
 });
@@ -1061,8 +1151,31 @@ $('btn-burn').addEventListener('click', async () => {
   }
 });
 
-function confirmDialog() {
+$('erase').addEventListener('click', async () => {
+  const d = currentDrive();
+  const m = d && d.media;
+  if (!m || state.job) return;
+  const body = $('confirm-body');
+  const dl = el('dl');
+  dl.append(el('dt', null, 'Laufwerk'), el('dd', null, driveLabel(d)),
+    el('dt', null, 'Medium'), el('dd', null, `${m.kind} · ${m.status}`));
+  const choice = el('div', 'choice');
+  choice.innerHTML = `
+    <label><input type="radio" name="erase-mode" value="quick" checked>
+      <span>Schnell <span class="label">– reicht fast immer, ca. 1–2 Minuten</span></span></label>
+    <label><input type="radio" name="erase-mode" value="full">
+      <span>Vollständig <span class="label">– überschreibt alles, bis zu 1 Stunde</span></span></label>`;
+  body.replaceChildren(dl, choice, el('p', 'warn', `⚠ Alle Daten auf der ${m.kind} gehen verloren.`));
+  if (!(await confirmDialog('Disc löschen?', 'Löschen'))) return;
+  const full = body.querySelector('input[value="full"]').checked;
+  runJob({ kind: 'erase', paths: [], title: '', media: 'dvd5', aspect: '', chapters: 0, isoPath: null,
+           burn: { driveId: d.id, verify: false }, fullErase: full });
+});
+
+function confirmDialog(title = 'Jetzt brennen?', yes = 'Brennen') {
   const dlg = $('confirm');
+  $('confirm-title').textContent = title;
+  $('confirm-yes').textContent = yes;
   return new Promise(resolve => {
     const done = ok => {
       $('confirm-yes').onclick = $('confirm-no').onclick = dlg.oncancel = null;

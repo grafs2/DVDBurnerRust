@@ -9,20 +9,23 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use burner_core::burn::{default_burner, select_drive, BurnOptions, BurnProgress, ProgressFn};
+use burner_core::burn::{
+    default_burner, select_drive, BurnOptions, BurnProgress, DriveInfo, ProgressFn,
+};
 use burner_core::job::{AspectRatio, DiscJob, DiscKind, MediaSize};
 use burner_core::pipeline::{self, Event, Planner};
 use burner_core::probe::{self, VideoInfo};
 use burner_core::runner::Runner;
 use burner_core::tools::Toolbox;
-use burner_core::Error;
+use burner_core::{disk, inputs, Error};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobRequest {
-    /// `dvd` or `data`.
+    /// `dvd`, `bluray`, `data`, `iso` (burn an existing image, `paths[0]`)
+    /// or `erase` (erase the rewritable medium in `burn.drive_id`).
     pub kind: String,
     pub paths: Vec<String>,
     /// DVD title / data disc label (also the volume label).
@@ -38,6 +41,9 @@ pub struct JobRequest {
     /// Where to keep the ISO. `None` = temporary (burn only).
     pub iso_path: Option<String>,
     pub burn: Option<BurnRequest>,
+    /// `erase` only: full instead of quick erase.
+    #[serde(default)]
+    pub full_erase: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -129,11 +135,11 @@ pub fn run(
         .join(format!("job-{stamp}"));
     std::fs::create_dir_all(&work_dir)?;
     let keep_iso = req.iso_path.is_some();
-    let image = req
-        .iso_path
-        .clone()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| work_dir.join("disc.iso"));
+    let image = match (&req.iso_path, req.kind.as_str()) {
+        (_, "iso") => PathBuf::from(req.paths.first().cloned().unwrap_or_default()),
+        (Some(p), _) => PathBuf::from(p),
+        (None, _) => work_dir.join("disc.iso"),
+    };
     let iso_existed = image.exists();
 
     let result = run_in(app, &req, tools, videos, cancel, &work_dir, &image);
@@ -165,6 +171,35 @@ fn run_in(
         app,
         last: Mutex::new(Instant::now()),
     });
+    match req.kind.as_str() {
+        "erase" => {
+            let burn = req.burn.as_ref().ok_or(Error::NoInput)?;
+            rep.send(JobEvent::Plan {
+                steps: vec![if req.full_erase {
+                    "Disc vollständig löschen".into()
+                } else {
+                    "Disc schnell löschen".into()
+                }],
+            });
+            rep.send(JobEvent::Step { index: 0 });
+            default_burner().erase(&find_drive(&burn.drive_id)?, req.full_erase)?;
+            return Ok((0, false));
+        }
+        "iso" => {
+            let burn = req.burn.as_ref().ok_or(Error::NoInput)?;
+            if !image.is_file() {
+                return Err(Error::InputMissing(image.to_path_buf()));
+            }
+            let iso_bytes = std::fs::metadata(image)?.len();
+            rep.send(JobEvent::Plan {
+                steps: vec!["Brennen".into()],
+            });
+            burn_image(&rep, burn, image, iso_bytes, 0)?;
+            return Ok((iso_bytes, true));
+        }
+        _ => {}
+    }
+
     let inputs: Vec<PathBuf> = req.paths.iter().map(PathBuf::from).collect();
     let media = parse_media(&req.media);
 
@@ -181,15 +216,22 @@ fn run_in(
                 None => probe::analyze(tools, p)?,
             });
         }
-        let aspect = match req.aspect.as_str() {
-            "16:9" => AspectRatio::SixteenNine,
-            "4:3" => AspectRatio::FourThree,
-            _ => probe::choose_aspect(&infos),
-        };
-        DiscKind::DvdVideo {
-            title: req.title.clone(),
-            aspect,
-            chapter_minutes: req.chapters,
+        if req.kind == "bluray" {
+            DiscKind::BluRay {
+                title: req.title.clone(),
+                chapter_minutes: req.chapters,
+            }
+        } else {
+            let aspect = match req.aspect.as_str() {
+                "16:9" => AspectRatio::SixteenNine,
+                "4:3" => AspectRatio::FourThree,
+                _ => probe::choose_aspect(&infos),
+            };
+            DiscKind::DvdVideo {
+                title: req.title.clone(),
+                aspect,
+                chapter_minutes: req.chapters,
+            }
         }
     };
     let job = DiscJob {
@@ -200,6 +242,16 @@ fn run_in(
         image: image.to_path_buf(),
     };
     let plan = Planner::new(tools, false).plan(&job, &infos)?;
+
+    // Enough room for intermediate files and the image? (Fail now, not after
+    // an hour of transcoding.)
+    let disc_bytes = estimate_disc_bytes(&job, &infos, plan.video_kbps)?;
+    let mut needs = vec![(image.to_path_buf(), disc_bytes)];
+    if !infos.is_empty() {
+        // Transcoded titles + authored structure exist side by side.
+        needs.push((work_dir.to_path_buf(), disc_bytes * 2));
+    }
+    disk::check_space(&needs)?;
 
     // German step labels, mirroring the plan.
     let mut steps: Vec<String> = Vec::new();
@@ -214,6 +266,9 @@ fn run_in(
                     .unwrap_or_default()
             ),
             None if cmd.description.contains("DVD-Video") => "DVD-Struktur erstellen".into(),
+            None if cmd.description.contains("Blu-ray") => {
+                "Blu-ray-Struktur + Image (tsMuxeR)".into()
+            }
             None => cmd.description.clone(),
         });
     }
@@ -251,14 +306,27 @@ fn run_in(
     // Free the disk space of the intermediate files before burning.
     pipeline::remove_temp(&plan);
 
-    rep.send(JobEvent::Step {
-        index: steps.len() - 1,
-    });
-    let burner = default_burner();
-    let drives = burner.list_drives()?;
-    let drive = select_drive(&drives, &burn.drive_id)
+    burn_image(&rep, burn, image, iso_bytes, steps.len() - 1)?;
+    Ok((iso_bytes, true))
+}
+
+fn find_drive(id: &str) -> Result<DriveInfo, Error> {
+    let drives = default_burner().list_drives()?;
+    select_drive(&drives, id)
         .cloned()
-        .ok_or_else(|| Error::DriveNotFound(burn.drive_id.clone()))?;
+        .ok_or_else(|| Error::DriveNotFound(id.to_string()))
+}
+
+/// Burn `image` as step `step` of the job.
+fn burn_image(
+    rep: &Arc<Reporter>,
+    burn: &BurnRequest,
+    image: &Path,
+    iso_bytes: u64,
+    step: usize,
+) -> Result<(), Error> {
+    rep.send(JobEvent::Step { index: step });
+    let drive = find_drive(&burn.drive_id)?;
     match &drive.media {
         None => return Err(Error::NoMedia),
         Some(m) if m.free_bytes < iso_bytes && !m.overwritable && !m.rewritable => {
@@ -269,7 +337,7 @@ fn run_in(
         }
         _ => {}
     }
-    let r = Arc::clone(&rep);
+    let r = Arc::clone(rep);
     let on_progress: ProgressFn = Arc::new(move |p: BurnProgress| {
         r.progress(
             p.fraction.unwrap_or(0.0),
@@ -277,7 +345,7 @@ fn run_in(
             p.remaining_s,
         );
     });
-    burner.burn_image(
+    default_burner().burn_image(
         &drive,
         image,
         &BurnOptions {
@@ -285,8 +353,25 @@ fn run_in(
             speed: None,
         },
         on_progress,
-    )?;
-    Ok((iso_bytes, true))
+    )
+}
+
+/// Expected size of the disc image.
+fn estimate_disc_bytes(
+    job: &DiscJob,
+    infos: &[VideoInfo],
+    video_kbps: Option<u32>,
+) -> Result<u64, Error> {
+    if infos.is_empty() {
+        let mut bytes = 0;
+        for p in &job.inputs {
+            bytes += inputs::tree_size(p)?.bytes;
+        }
+        return Ok(bytes + bytes / 30);
+    }
+    let total_s: f64 = infos.iter().map(|v| v.duration_s).sum();
+    let kbps = video_kbps.unwrap_or(8_000) + 448; // + audio, generous
+    Ok((total_s * kbps as f64 * 1000.0 / 8.0 * 1.05) as u64)
 }
 
 /// Short German text for errors shown in the GUI.
@@ -294,12 +379,21 @@ pub fn error_text(e: &Error) -> String {
     match e {
         Error::Cancelled => "Abgebrochen.".into(),
         Error::NoMedia => "Kein Medium im Laufwerk.".into(),
+        Error::NoSpace {
+            path,
+            needed_mb,
+            free_mb,
+        } => format!(
+            "Zu wenig Speicherplatz für {path}: etwa {} GB nötig, {} GB frei.",
+            needed_mb.div_ceil(1000),
+            free_mb / 1000
+        ),
         Error::DoesNotFit {
             needed_mb,
             capacity_mb,
         } => format!("Passt nicht auf die Disc: {needed_mb} MB nötig, {capacity_mb} MB verfügbar."),
         Error::MediaNotBlank(kind) => format!(
-            "Die {kind} ist nicht leer. Wiederbeschreibbare Discs zuerst löschen (start.bat erase)."
+            "Die {kind} ist nicht leer. Wiederbeschreibbare Discs zuerst löschen (Knopf «Löschen» neben dem Medium)."
         ),
         Error::MediaNotWritable(why) => format!("Medium nicht beschreibbar: {why}"),
         Error::ToolMissing(t) => format!("{t} fehlt – siehe Tool-Status oben rechts."),

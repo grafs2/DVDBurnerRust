@@ -19,7 +19,7 @@ use burner_core::burn::{default_burner, DriveInfo, MediaInfo};
 use burner_core::job::AspectRatio;
 use burner_core::probe::{self, VideoInfo};
 use burner_core::tools::{Tool, Toolbox};
-use burner_core::{capacity, inputs};
+use burner_core::{bluray, capacity, inputs};
 use serde::Serialize;
 
 mod job;
@@ -320,6 +320,36 @@ struct DvdSummaryDto {
     capacity_bytes: u64,
 }
 
+/// Live capacity / quality for the Blu-ray tab. `aspect` carries the
+/// picture format label (all titles are 1920×1080 with bars as needed).
+#[tauri::command]
+fn bluray_summary(
+    paths: Vec<String>,
+    media: String,
+    state: tauri::State<'_, AppState>,
+) -> DvdSummaryDto {
+    let infos: Vec<VideoInfo> = {
+        let cache = state.videos.lock().unwrap();
+        paths
+            .iter()
+            .filter_map(|p| cache.get(&PathBuf::from(p)).cloned())
+            .collect()
+    };
+    let media = job::parse_media(&media);
+    let total_s: f64 = infos.iter().map(|i| i.duration_s).sum();
+    let est = capacity::bluray_estimate(total_s, media);
+    DvdSummaryDto {
+        titles: infos.len(),
+        total_s,
+        aspect: bluray::choose_bd_format(&infos).label(),
+        video_kbps: est.video_kbps,
+        fits: est.fits(),
+        used_fraction: est.used_fraction,
+        quality: est.quality,
+        capacity_bytes: media.capacity_bytes(),
+    }
+}
+
 /// Live capacity / quality for the video DVD tab.
 #[tauri::command]
 fn dvd_summary(
@@ -392,9 +422,17 @@ async fn inspect_entry(path: String) -> Result<EntryDto, String> {
 
 /// Native file dialog for files to put on a data disc.
 #[tauri::command]
-async fn pick_files(app: tauri::AppHandle, folders: bool) -> Result<Vec<String>, String> {
+async fn pick_files(
+    app: tauri::AppHandle,
+    folders: bool,
+    extensions: Option<Vec<String>>,
+) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let d = app.dialog().file();
+        let mut d = app.dialog().file();
+        if let Some(ext) = &extensions {
+            let ext: Vec<&str> = ext.iter().map(String::as_str).collect();
+            d = d.add_filter("Dateien", &ext);
+        }
         let picked = if folders {
             d.set_title("Ordner auswählen").blocking_pick_folders()
         } else {
@@ -496,6 +534,7 @@ fn main() {
             analyze_video,
             thumbnail,
             dvd_summary,
+            bluray_summary,
             inspect_entry,
             pick_files,
             pick_iso_path,

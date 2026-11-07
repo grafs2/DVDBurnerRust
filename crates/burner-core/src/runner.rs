@@ -82,6 +82,12 @@ impl Runner {
                     continue; // other -progress keys
                 }
             }
+            if step.percent_progress {
+                if let Some(f) = parse_percent_progress(&line) {
+                    on_progress(f);
+                    continue;
+                }
+            }
             push_tail(&mut out_tail, line);
         }
         let status = lock(&child).wait()?;
@@ -100,7 +106,7 @@ impl Runner {
                 output: output.join("\n"),
             });
         }
-        if step.progress_duration_s.is_some() {
+        if step.progress_duration_s.is_some() || step.percent_progress {
             on_progress(1.0);
         }
         Ok(())
@@ -142,6 +148,14 @@ pub fn parse_ffmpeg_progress(line: &str, total_s: f64) -> Option<f64> {
         "progress" if value.trim() == "end" => Some(1.0),
         _ => None,
     }
+}
+
+/// `Muxing 12.3% complete` → 0.123 (tsMuxeR style).
+pub fn parse_percent_progress(line: &str) -> Option<f64> {
+    let idx = line.find("% complete")?;
+    let num = line[..idx].rsplit(|c: char| c.is_whitespace()).next()?;
+    let pct: f64 = num.trim().parse().ok()?;
+    Some((pct / 100.0).clamp(0.0, 1.0))
 }
 
 fn command(step: &PlannedCommand) -> Command {
@@ -228,6 +242,13 @@ fn push_tail(tail: &mut VecDeque<String>, line: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_progress_lines() {
+        assert_eq!(parse_percent_progress("12.5% complete"), Some(0.125));
+        assert_eq!(parse_percent_progress("Muxing: 100.0% complete"), Some(1.0));
+        assert_eq!(parse_percent_progress("Processed 120 video frames"), None);
+    }
 
     #[test]
     fn cancel_kills_running_command() {

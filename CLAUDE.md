@@ -35,6 +35,8 @@ Bezug unter Windows (ohne Adminrechte):
   `tools/dvdstyler/` entpacken (inkl. DLLs). Wird automatisch gefunden, ebenso
   eine normale DVDStyler-Installation unter `Programme\DVDStyler\bin`.
 - dvdauthor ohne Menü braucht `VIDEO_FORMAT=PAL` (setzt die Pipeline selbst).
+- tsMuxeR 2.7.0: `tsMuxer-2.7.0-win64.zip` von github.com/justdan96/tsMuxer/releases
+  (SHA256 `e3cf117d…a301c`), einzelne `tsMuxeR.exe` direkt nach `tools/`.
 
 ## Repository-Struktur
 
@@ -58,6 +60,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 cargo run -p burner-cli -- doctor
+start.bat                                                 # ohne Argumente: App (GUI) starten
 start.bat <args>                                          # = cargo run -q -p burner-cli -- <args>
 start-gui.bat                                             # = cargo run -q -p burner-gui (Tauri-Fenster)
 cargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
@@ -68,6 +71,7 @@ cargo run -p burner-cli -- burn   --drive D: fotos.iso
 cargo run -p burner-cli -- erase  --drive D:            # CD-RW / DVD-RW
 cargo run -p burner-cli -- dvd    --title Ferien  --out ferien.iso --dry-run video1.mp4 video2.mov
 cargo run -p burner-cli -- bluray --title Ferien  --out ferien_bd.iso --dry-run video.mp4
+cargo run -p burner-cli -- bluray --title Ferien --media bd25 --chapters 5 -o f.iso --burn E: a.mp4 b.mov
 ```
 
 `--dry-run` gibt nur die geplanten externen Befehle aus – ideal zum Testen ohne
@@ -130,16 +134,24 @@ mitdenken:
    ffprobe-Analyse, Auto-Aspect, Letter-/Pillarbox, dvdauthor-XML, VIDEO_TS-Image
    via IMAPI2FS (UDF 1.02) implementiert und unit-getestet; echter Lauf mit
    ffmpeg/dvdauthor und Player-Test offen
-4. 🟡 Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen (DVD fertig, BD offen)
-5. ⬜ Blu-ray ohne Menü (tsMuxeR)
+4. ✅ Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen (DVD + BD), dazu
+   Speicherplatz-Check für Arbeitsordner/ISO (`disk.rs`)
+5. 🟡 Blu-ray ohne Menü: `bluray.rs` – alle Titel auf 1920×1080 (Pillar-/Letterbox),
+   Format nach Mehrheit der Laufzeit (1080p23,976 / 1080i50 mit 25p / 1080i59,94),
+   x264 `bluray-compat` High@4.1 + AC3 → MKV, tsMuxeR-Meta (eine Playlist, Kapitel,
+   `--label`) schreibt direkt die ISO (UDF 2.50). Echter ISO-Lauf per CLI ok (3 gemischte
+   Clips → eine Playlist, CLPI 1080i 29,97, Kapitel an Titelanfängen, Ton-Ersatz bei
+   stummem Clip); **Test im BD-Player bzw. Brennen auf BD-RE offen**
 6. 🟡 Tauri-GUI: Stufe 1–3 ✅ – echte Laufwerke/Medium, Tool-Status; Video-DVD (Drag & Drop,
    ffprobe-Analyse + Vorschaubild, Umsortieren, Live-Kapazität); Daten-Tab (Dateien/Ordner,
    Grösse); «Nur ISO» (Speichern-Dialog) und «Brennen» (Bestätigungsdialog) mit Schritt-
    Fortschritt, Restzeit und Abbrechen (ausser während des Brennens). Jobs laufen in
    `app/src-tauri/src/job.rs`, Arbeitsordner `%TEMP%\DVDBurner\job-*` wird immer entfernt.
    ISO-Lauf + Abbrechen in der echten App getestet; **Brennen aus der GUI noch nicht auf
-   Rohling getestet**. Offen: Blu-ray-Tab, Löschen von RW-Medien in der GUI, Speicherplatz-
-   Check für den Arbeitsordner.
+   Rohling getestet**. Neu: Blu-ray-Tab, ISO-Tab (fertige .iso brennen), «Löschen»-Knopf
+   für RW-Medien (schnell/vollständig, Bestätigung), Speicherplatz-Check vor dem Start.
+   Blu-ray-Zusammenfassung, ISO-Tab und DVD-Regression in der echten App geprüft;
+   Löschen nur im Browser-Mock getestet.
    Hinweise: Frontend wird beim Kompilieren eingebettet → nach UI-Änderungen neu bauen.
    GUI-Test ohne Klicken: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`
    setzen, dann per CDP (`/json` → WebSocket) `runJob(jobRequest({...}))` auswerten.

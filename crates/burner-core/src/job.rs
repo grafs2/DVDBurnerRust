@@ -65,8 +65,12 @@ pub enum DiscKind {
         /// Chapter interval in minutes (0 = no chapters).
         chapter_minutes: u32,
     },
-    /// Blu-ray (BDMV) for standalone BD players, no menu.
-    BluRay { title: String },
+    /// Blu-ray (BDMV) for standalone BD players, no menu, autoplay.
+    BluRay {
+        title: String,
+        /// Chapter interval in minutes (0 = chapters only at title starts).
+        chapter_minutes: u32,
+    },
 }
 
 /// A complete burn job: what to make, from which inputs, where to.

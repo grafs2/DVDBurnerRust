@@ -13,6 +13,8 @@ pub struct PlannedCommand {
     /// Expected media duration if the command reports ffmpeg-style progress
     /// (`-progress pipe:1`) on stdout.
     pub progress_duration_s: Option<f64>,
+    /// The command prints `NN.N% complete` lines (tsMuxeR).
+    pub percent_progress: bool,
 }
 
 impl PlannedCommand {
@@ -23,7 +25,14 @@ impl PlannedCommand {
             args: Vec::new(),
             env: Vec::new(),
             progress_duration_s: None,
+            percent_progress: false,
         }
+    }
+
+    /// Mark this command as printing `NN.N% complete` progress lines.
+    pub fn with_percent_progress(mut self) -> Self {
+        self.percent_progress = true;
+        self
     }
 
     /// Mark this command as reporting ffmpeg progress for `duration_s` seconds.

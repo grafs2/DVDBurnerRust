@@ -170,7 +170,10 @@ mitdenken:
    Hintergrund. GUI: «Start: Sofort abspielen / Mit Menü» im Disc-Panel, Knopf «Menü …» in
    der Listen-Leiste öffnet den Menü-Editor (grosse Vorschau mit Seiten, Überschrift, Design,
    Foto, Titelnamen), Design-Galerie; Titel umbenennen auch direkt in der Liste (✎,
-   Doppelklick, F2) → `JobRequest.names`; «Prüfen» ist jetzt im Brenn-Bestätigungsdialog. ISO mit Menü per CLI
+   Doppelklick, F2) → `JobRequest.names`; «Prüfen» ist jetzt im Brenn-Bestätigungsdialog.
+   Brenn-Musik (backlog CHG-008): Mini-Player im Header (▶ ■ ⏭, Laufschrift, Equalizer via
+   Web Audio), Lieder in `app/ui/mp3/` (eingebettet), startet zufällig beim Brennen und
+   blendet am Jobende aus; nicht bei «Nur ISO»/Löschen. ISO mit Menü per CLI
    und GUI erzeugt und Menübild geprüft; **Navigation im Player/VLC noch nicht getestet**.
 8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig
 9. ⬜ Paketierung für den Microsoft Store: LGPL-ffmpeg-Build, Tools als Sidecar,

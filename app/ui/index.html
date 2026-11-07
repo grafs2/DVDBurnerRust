@@ -23,6 +23,20 @@
     header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     .brand { display: flex; align-items: baseline; }
     .drive { display: flex; align-items: center; gap: 12px; }
+    .player { display: flex; align-items: center; gap: 8px; margin-right: auto; margin-left: 18px; padding: 5px 10px;
+      border: 1px solid var(--panel-border); border-radius: var(--radius-s); background: rgba(7, 2, 15, 0.55); }
+    .player button { width: 26px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: none;
+      color: var(--text-dim); font-size: 13px; line-height: 1; cursor: pointer; }
+    .player button:hover, .player button:focus-visible { color: var(--neon-cyan); border-color: var(--neon-cyan); outline: none; }
+    .player.playing #mp-play { color: var(--neon-pink); text-shadow: var(--glow-text-pink); }
+    .player canvas { display: block; width: 64px; height: 22px; }
+    .player .song { width: 150px; overflow: hidden; white-space: nowrap; font-family: var(--font-mono); font-size: 13px;
+      color: var(--text-dim); }
+    .player .song span { display: inline-block; }
+    .player.playing .song { color: var(--neon-cyan); }
+    .player.playing .song span.scroll { padding-left: 100%; animation: marquee var(--marquee, 10s) linear infinite; }
+    @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+    @media (max-width: 1180px) { .player .song { width: 90px; } }
     .drive .select { min-width: 260px; }
     main { display: grid; grid-template-columns: 1fr 330px; gap: var(--gap); min-height: 0; }
     .content { display: grid; grid-template-rows: auto auto 1fr; gap: 14px; min-height: 0; }
@@ -130,6 +144,13 @@
       <div class="brand">
         <h1 class="logo">DVDBURNER</h1>
         <span class="logo-sub">Rust</span>
+      </div>
+      <div class="player" id="player" role="group" aria-label="Musik beim Brennen">
+        <button type="button" id="mp-play" title="Musik abspielen" aria-label="Abspielen">▶</button>
+        <button type="button" id="mp-stop" title="Musik stoppen" aria-label="Stoppen">■</button>
+        <button type="button" id="mp-next" title="Nächstes Lied" aria-label="Nächstes Lied">⏭</button>
+        <canvas id="mp-eq" width="128" height="44" aria-hidden="true"></canvas>
+        <div class="song" id="mp-song" aria-live="polite"><span>Brenn-Musik</span></div>
       </div>
       <div class="drive">
         <span class="label">Laufwerk</span>

@@ -1,17 +1,19 @@
 # CHG-008 – Hintergrundmusik beim Brennen + Mini-Player
 
-**Status:** ⬜ offen
+**Status:** 🟡 umgesetzt, Test beim echten Brennen offen
 
 ## Ziel
 Während des Brennens läuft im Hintergrund Musik aus einer Endlos-Playlist. Dazu ein
 minimaler Mini-Player im Retro-Stil (wie früher Winamp) oben neben dem App-Titel.
 
 ## Musik
-- Quelle: Ordner `mp3/` im Projekt; heute 3 Lieder:
+- Quelle: Ordner `app/ui/mp3/` (vorher `mp3/`); heute 3 Lieder:
   - `Burn It To A DVD.mp3`
   - `from memories to dvd.mp3`
   - `laser beam.mp3`
-- Für die App: Lieder als Ressource ins Frontend/Paket (z. B. `app/ui/mp3/` bzw. Tauri `resources`)
+- Umgesetzt: Die Lieder werden mit dem Frontend in die Exe eingebettet (+ ca. 14 MB, gleicher
+  Ursprung → Equalizer ohne CORS-Probleme). Neues Lied: Datei dort ablegen und in `SONGS`
+  in `app.js` eintragen.
 
 ## Verhalten
 - Klick auf **«Brennen»** (nach der Bestätigung im Dialog) → ein Lied startet automatisch

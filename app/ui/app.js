@@ -1208,6 +1208,8 @@ function jobRequest(extra) {
 
 async function runJob(req) {
   const started = Date.now();
+  const burning = !!req.burn && req.kind !== 'erase';
+  if (burning) music.play(true);
   state.result = null;
   state.job = { steps: ['Vorbereiten …'], index: 0, stepStart: [Date.now()], fraction: 0, detail: null, remainingS: null, cancelling: false };
   setBusy(true);
@@ -1229,6 +1231,7 @@ async function runJob(req) {
     setBusy(false);
     renderFooter();
     refreshDrives();
+    if (burning) music.stop(true);
   }
 }
 
@@ -1307,6 +1310,162 @@ function confirmDialog(title = 'Jetzt brennen?', yes = 'Brennen') {
     $('confirm-no').focus();
   });
 }
+
+// ------------------------------------------------------------ burn music
+// Endless random playlist while burning, with a small Winamp-style player.
+
+const music = (() => {
+  const SONGS = ['Burn It To A DVD.mp3', 'from memories to dvd.mp3', 'laser beam.mp3'];
+  const BARS = 12;
+  const audio = new Audio();
+  audio.preload = 'none';
+  const canvas = $('mp-eq');
+  const g = canvas.getContext('2d');
+  let index = -1;
+  let graph = null; // { analyser, data } – created on first play (needs a user gesture)
+  let fadeTimer = null;
+  let raf = 0;
+  const levels = new Array(BARS).fill(0);
+  const peaks = new Array(BARS).fill(0);
+
+  const title = name => name.replace(/\.mp3$/i, '');
+
+  function connect() {
+    if (graph) return;
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.6;
+      ctx.createMediaElementSource(audio).connect(analyser);
+      analyser.connect(ctx.destination);
+      graph = { ctx, analyser, data: new Uint8Array(analyser.frequencyBinCount) };
+    } catch (e) {
+      console.warn('equalizer', e);
+      graph = { ctx: null, analyser: null, data: null };
+    }
+  }
+
+  function showSong() {
+    const box = $('mp-song');
+    const text = el('span', null, index < 0 ? 'Brenn-Musik' : title(SONGS[index]));
+    box.replaceChildren(text);
+    box.title = text.textContent;
+    const playing = !audio.paused;
+    $('player').classList.toggle('playing', playing);
+    $('mp-play').title = playing ? 'Läuft' : 'Musik abspielen';
+    // Scroll only titles that do not fit.
+    if (playing && text.scrollWidth > box.clientWidth) {
+      text.classList.add('scroll');
+      text.style.setProperty('--marquee', `${Math.max(6, text.textContent.length * 0.35)}s`);
+    }
+  }
+
+  function pick() {
+    if (SONGS.length < 2) return 0;
+    let i;
+    do i = Math.floor(Math.random() * SONGS.length); while (i === index);
+    return i;
+  }
+
+  function load(i) {
+    index = i;
+    audio.src = 'mp3/' + encodeURIComponent(SONGS[i]);
+  }
+
+  async function start() {
+    clearInterval(fadeTimer);
+    audio.volume = 1;
+    connect();
+    if (graph.ctx && graph.ctx.state === 'suspended') graph.ctx.resume();
+    try {
+      await audio.play();
+    } catch (e) {
+      console.warn('music', e);
+    }
+    showSong();
+    draw();
+  }
+
+  /** Start playing (no-op while playing). `fresh` (burn start) picks a new random song. */
+  function play(fresh = false) {
+    if (!audio.paused && !audio.ended) return;
+    if (fresh || index < 0) load(pick());
+    start();
+  }
+
+  function next() {
+    load(pick());
+    start();
+  }
+
+  /** Stop; `fade` lowers the volume over ~1.5 s first. */
+  function stop(fade = false) {
+    clearInterval(fadeTimer);
+    if (audio.paused) return;
+    if (!fade) {
+      audio.pause();
+      showSong();
+      return;
+    }
+    fadeTimer = setInterval(() => {
+      audio.volume = Math.max(0, audio.volume - 0.07);
+      if (audio.volume === 0) {
+        clearInterval(fadeTimer);
+        audio.pause();
+        audio.volume = 1;
+        showSong();
+      }
+    }, 100);
+  }
+
+  function draw() {
+    cancelAnimationFrame(raf);
+    const W = canvas.width;
+    const H = canvas.height;
+    const bw = W / BARS;
+    const grad = g.createLinearGradient(0, H, 0, 0);
+    grad.addColorStop(0, '#00e5ff');
+    grad.addColorStop(0.6, '#e93cff');
+    grad.addColorStop(1, '#ff2e97');
+    const frame = () => {
+      const live = !audio.paused && graph && graph.analyser;
+      if (live) graph.analyser.getByteFrequencyData(graph.data);
+      let any = false;
+      for (let b = 0; b < BARS; b++) {
+        // Spread bars over the lower ~3/4 of the spectrum (where music has energy).
+        const v = live ? graph.data[Math.floor((b * graph.data.length * 0.75) / BARS)] / 255 : 0;
+        levels[b] = Math.max(v, levels[b] - 0.06);
+        peaks[b] = Math.max(levels[b], peaks[b] - 0.015);
+        if (levels[b] > 0 || peaks[b] > 0) any = true;
+      }
+      g.clearRect(0, 0, W, H);
+      for (let b = 0; b < BARS; b++) {
+        const x = b * bw + 1;
+        const h = Math.round(levels[b] * (H - 4));
+        g.fillStyle = grad;
+        g.fillRect(x, H - h, bw - 3, h);
+        g.fillStyle = 'rgba(255,255,255,0.85)';
+        g.fillRect(x, H - Math.round(peaks[b] * (H - 4)) - 2, bw - 3, 2);
+      }
+      // Keep animating while music plays or bars are still falling.
+      if (live || any) raf = requestAnimationFrame(frame);
+    };
+    frame();
+  }
+
+  audio.addEventListener('ended', next);
+  audio.addEventListener('error', () => {
+    console.warn('music: cannot load', audio.src);
+    showSong();
+  });
+  $('mp-play').addEventListener('click', () => play());
+  $('mp-stop').addEventListener('click', () => stop());
+  $('mp-next').addEventListener('click', next);
+  showSong();
+  draw();
+  return { play, stop, next, audio };
+})();
 
 // ------------------------------------------------------------- DVD menu
 

@@ -373,6 +373,71 @@ async function refreshTools() {
 
 $('tools').addEventListener('click', refreshTools);
 
+// ---------------------------------------------------------------- about
+
+/** Tiny Markdown subset (headings, paragraphs, tables, **bold**, `code`) as DOM. */
+function renderMarkdown(md) {
+  const frag = document.createDocumentFragment();
+  const inline = (parent, text) => {
+    for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+      if (!part) continue;
+      if (part.startsWith('**')) parent.append(el('strong', null, part.slice(2, -2)));
+      else if (part.startsWith('`')) parent.append(el('code', null, part.slice(1, -1)));
+      else parent.append(document.createTextNode(part));
+    }
+    return parent;
+  };
+  const cells = line => line.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const lines = md.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const h = /^(#{1,3}) (.*)/.exec(line);
+    if (h) {
+      frag.append(inline(el('h' + h[1].length), h[2]));
+    } else if (line.startsWith('|')) {
+      const table = el('table');
+      const head = table.createTHead().insertRow();
+      for (const c of cells(line)) inline(head.appendChild(el('th')), c);
+      const body = table.createTBody();
+      for (i += 2; i < lines.length && lines[i].startsWith('|'); i++) {
+        const row = body.insertRow();
+        for (const c of cells(lines[i])) inline(row.insertCell(), c);
+      }
+      i--;
+      frag.append(table);
+    } else if (line.trim()) {
+      frag.append(inline(el('p'), line));
+    }
+  }
+  return frag;
+}
+
+async function showAboutDoc(doc) {
+  document.querySelectorAll('.about-tabs .btn').forEach(b => b.setAttribute('aria-selected', String(b.dataset.doc === doc)));
+  const body = $('about-body');
+  try {
+    const text = await (await fetch(doc)).text();
+    body.replaceChildren(doc.endsWith('.md') ? renderMarkdown(text) : el('pre', null, text));
+  } catch (e) {
+    body.replaceChildren(el('p', 'warn', 'Text konnte nicht geladen werden: ' + e));
+  }
+  body.scrollTop = 0;
+}
+
+$('about').addEventListener('click', async () => {
+  let version = '–';
+  try {
+    version = IS_TAURI ? await tauri.app.getVersion() : '0.1.0 (Vorschau)';
+  } catch (e) {
+    console.warn('version', e);
+  }
+  $('about-version').textContent = 'Version ' + version;
+  $('about-dlg').showModal();
+  showAboutDoc('THIRD_PARTY_NOTICES.md');
+});
+document.querySelectorAll('.about-tabs .btn').forEach(b => b.addEventListener('click', () => showAboutDoc(b.dataset.doc)));
+$('about-close').addEventListener('click', () => $('about-dlg').close());
+
 function toolMissing(name) {
   const t = state.tools.find(x => x.name === name);
   return t && !t.path;

@@ -1,21 +1,21 @@
 # CHG-002 – Eigener LGPL-Build von ffmpeg/ffprobe
 
-**Status:** ⬜ offen
+**Status:** ✅ entfällt (durch Entscheid CHG-003 vom 07.11.2026)
 
-## Ziel
-ffmpeg/ffprobe in einer LGPL-Variante mitliefern. Der heutige winget-Build
-(Gyan «Essentials») ist GPL und darf so nicht in eine App mit eigener Lizenz.
+## Ergebnis
+Die App steht unter **GPL-3.0-or-later**. Damit darf der fertige GPL-Build von ffmpeg
+mitgeliefert werden (gyan.dev «essentials» 9.0.1, `--enable-gpl --enable-version3`, enthält
+x264/x265, Media Foundation, freetype usw.). Ein eigener LGPL-Build ist nicht mehr nötig.
 
-## Aufgaben
-- [ ] Build ohne `--enable-gpl` / `--enable-nonfree` (z. B. per Cross-Compile oder MSYS2)
-- [ ] Nötig für DVD: Decoder (H.264, HEVC, MPEG-4, ProRes … gängige Kamera-Formate), Encoder MPEG-2 + AC3,
-      Filter (scale, pad, drawtext mit freetype, geq, gradients), Muxer `dvd`/`vob`, image2/mjpeg für Vorschauen
-- [ ] Bewusst minimal halten (Grösse, Patentfläche)
-- [ ] Verwendete Version + configure-Zeile dokumentieren (für CHG-005)
-- [ ] Regressionslauf: DVD ohne/mit Menü, alle 11 Menü-Designs, Vorschaubilder
+- ffmpeg.exe/ffprobe.exe liegen lokal in `tools\` und sind mit SHA256 in
+  `packaging/tools-manifest.json` festgehalten; Lizenz + Build-README in `tools\licenses\`.
+- Regressionslauf aus dem Paket-Layout (nur `tools\` des Pakets, PATH geleert):
+  DVD mit Menü (Memphis) und Blu-ray-ISO ok (07.11.2026).
 
-## Offene Frage
-H.264-Encoding für Blu-ray ist hier nicht enthalten → siehe CHG-003.
+## Später (optional)
+- Kleinerer ffmpeg-Build (heute je ~100 MB für ffmpeg und ffprobe) – reine Grössenfrage.
+- Bei einem ffmpeg-Update: Manifest und Notices neu erzeugen (siehe CLAUDE.md).
 
-## Fertig, wenn
-Alle DVD-Funktionen laufen mit dem LGPL-Build, `ffmpeg -L` zeigt LGPL.
+## Ursprüngliches Ziel (zur Erinnerung)
+ffmpeg/ffprobe in einer LGPL-Variante mitliefern, weil der winget-Build GPL ist und die App
+eine eigene, geschlossene Lizenz haben sollte.

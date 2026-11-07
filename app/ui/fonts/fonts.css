@@ -1,0 +1,33 @@
+/* UI fonts, bundled locally (no network needed). All SIL Open Font License 1.1,
+   see the *-OFL.txt files next to them. Source: github.com/google/fonts */
+@font-face {
+  font-family: "Orbitron";
+  src: url("Orbitron-wght.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Rajdhani";
+  src: url("Rajdhani-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: block;
+}
+@font-face {
+  font-family: "Rajdhani";
+  src: url("Rajdhani-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: block;
+}
+@font-face {
+  font-family: "Rajdhani";
+  src: url("Rajdhani-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: block;
+}
+@font-face {
+  font-family: "Share Tech Mono";
+  src: url("ShareTechMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: block;
+}

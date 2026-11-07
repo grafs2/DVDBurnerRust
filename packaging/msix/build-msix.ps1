@@ -4,8 +4,9 @@
 
 .DESCRIPTION
   1. cargo build --release -p burner-gui (skip with -NoBuild)
-  2. Assembles target\msix\layout: dvdburner.exe, Assets, AppxManifest.xml and
-     tools\ (tsMuxeR, dvdstyler\ incl. DLLs, fonts\, ffmpeg/ffprobe)
+  2. Assembles target\msix\layout: dvdburner.exe, Assets, AppxManifest.xml,
+     LICENSE, THIRD_PARTY_NOTICES.md and tools\ - exactly the files listed in
+     packaging\tools-manifest.json, each checked against its SHA256
   3. makeappx pack -> target\msix\DVDBurner_<version>_x64.msix
   4. Signs it with a self-signed test certificate. The certificate is created
      on first use (CurrentUser\My, no admin needed) and kept in
@@ -14,9 +15,9 @@
      (msix, .cer, install-test.ps1, LIES-MICH.txt) - copy that folder to the
      test PC and run install-test.ps1 there as administrator.
 
-  ffmpeg/ffprobe are taken from -FfmpegDir, otherwise from PATH. The winget
-  "Essentials" build is GPL - fine for a private test, NOT for distribution
-  (see backlog CHG-002).
+  The app is GPL-3.0-or-later, so the GPL ffmpeg build (with x264) may be
+  shipped; THIRD_PARTY_NOTICES.md carries licenses and source references.
+  Update the manifest with: python packaging\make_tools_manifest.py .
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File packaging\msix\build-msix.ps1
@@ -24,7 +25,6 @@
 param(
     [string]$Version = '0.1.0.0',
     [string]$Subject = 'CN=DVDBurnerRust Test',
-    [string]$FfmpegDir,
     [switch]$NoBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -86,25 +86,22 @@ Copy-Item (Join-Path $here 'Assets') $layout -Recurse
     -replace '__PUBLISHER__', [Security.SecurityElement]::Escape($Subject) |
     Set-Content (Join-Path $layout 'AppxManifest.xml') -Encoding utf8
 
+# tools\ exactly as listed in packaging\tools-manifest.json (SHA256-checked)
 $tools = Join-Path $root 'tools'
-foreach ($item in 'tsMuxeR.exe', 'dvdstyler', 'fonts') {
-    $p = Join-Path $tools $item
-    if (Test-Path $p) { Copy-Item $p "$layout\tools" -Recurse } else { Write-Warning "tools\$item fehlt" }
+$manifest = Get-Content (Join-Path $root 'packaging\tools-manifest.json') -Raw -Encoding utf8 | ConvertFrom-Json
+foreach ($c in $manifest.components) {
+    foreach ($f in $c.files) {
+        $src = Join-Path $tools $f.path
+        if (-not (Test-Path $src)) { throw "tools\$($f.path) fehlt ($($c.name), Herkunft: $($c.origin))" }
+        $hash = (Get-FileHash $src -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne $f.sha256) { throw "tools\$($f.path): SHA256 passt nicht zum Manifest ($($c.name) $($c.version))" }
+        $dst = Join-Path "$layout\tools" $f.path
+        New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+        Copy-Item $src $dst
+    }
 }
-function Find-Ffmpeg([string]$name) {
-    if ($FfmpegDir) { return Join-Path $FfmpegDir $name }
-    $hit = (Get-Command $name -ErrorAction SilentlyContinue).Source
-    if ($hit) { return $hit }
-    # winget install Gyan.FFmpeg.Essentials (PATH may be stale in this shell)
-    $winget = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
-    Get-ChildItem $winget -Directory -Filter 'Gyan.FFmpeg*' -ErrorAction SilentlyContinue |
-        ForEach-Object { Get-ChildItem $_.FullName -Recurse -Filter $name } |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-}
-foreach ($name in 'ffmpeg.exe', 'ffprobe.exe') {
-    $src = Find-Ffmpeg $name
-    if ($src -and (Test-Path $src)) { Copy-Item $src "$layout\tools" } else { Write-Warning "$name nicht gefunden" }
-}
+Copy-Item (Join-Path $root 'LICENSE') $layout
+Copy-Item (Join-Path $root 'app\ui\THIRD_PARTY_NOTICES.md') $layout
 
 # --- pack + sign
 $msix = Join-Path $out "DVDBurner_${Version}_x64.msix"

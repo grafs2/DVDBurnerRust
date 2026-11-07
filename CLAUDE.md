@@ -115,17 +115,19 @@ mitdenken:
 
 - **Externe Tools mitliefern**, nicht vom Nutzer installieren oder zur Laufzeit
   herunterladen lassen (Store-Richtlinien; App muss nach Installation sofort laufen).
-  ffmpeg/ffprobe, dvdauthor (+DLLs), später tsMuxeR kommen als Sidecar/Ressource ins
-  Paket (Tauri `bundle.externalBin` bzw. `resources`, MSIX oder MSI/NSIS) und liegen
-  in `tools\` neben der Exe – dort sucht `Toolbox` bereits. Kein Code darf auf
-  winget/PATH als einzige Quelle angewiesen sein.
-- **Lizenzen:** Tools nur als separate Prozesse aufrufen, nie einlinken (bleibt
-  «Aggregation», eigene App-Lizenz frei wählbar). ffmpeg als **eigener LGPL-Build**
-  (für DVD reichen Decoder + MPEG-2- + AC3-Encoder; der winget-«Essentials»-Build ist
-  GPL). x264 (H.264-Encoding für Blu-ray) wäre GPL → bewusst entscheiden.
-  dvdauthor = GPL-2, tsMuxeR = Apache 2.0. Im Paket: Lizenztexte, verwendete
-  Versionen, Link/Angebot für den exakten Quellcode der GPL/LGPL-Tools
-  (`THIRD_PARTY_NOTICES`).
+  Was genau ins Paket kommt, steht in `packaging/tools-manifest.json` (Datei + SHA256,
+  Version, Lizenz, Quelle); `packaging/msix/build-msix.ps1` kopiert nur diese Dateien
+  nach `tools\` neben der Exe – dort sucht `Toolbox`. Lokal liegen ffmpeg/ffprobe dafür
+  in `tools\` (Kopie des winget-Builds). Von DVDStyler nur dvdauthor/spumux + 8 DLLs
+  (`packaging/msix/pe_deps.py`). Kein Code darf auf winget/PATH als einzige Quelle
+  angewiesen sein, keine Netzwerkzugriffe (UI-Schriften liegen in `app/ui/fonts/`).
+- **Lizenzen (Entscheid 07.11.2026):** Die App ist **GPL-3.0-or-later** (`LICENSE`), damit
+  x264 für Blu-ray und der fertige GPL-Build von ffmpeg (gyan.dev) mitgeliefert werden
+  dürfen – kein eigener LGPL-Build nötig. Tools trotzdem nur als separate Prozesse
+  aufrufen. dvdauthor = GPL-2+, tsMuxeR = Apache 2.0, Schriften OFL/Apache.
+  `app/ui/THIRD_PARTY_NOTICES.md` (erzeugt mit `python packaging/make_notices.py .` aus
+  Manifest + `cargo metadata`) und `app/ui/LICENSE.txt` zeigt der «ⓘ»-Dialog in der App.
+  Nach Tool-/Crate-Updates: `make_tools_manifest.py` und `make_notices.py` neu laufen lassen.
 - **Patente:** MPEG-2/AC3 frei. H.264/HEVC-Decoding bzw. H.264-Encoding vor einem
   kostenpflichtigen Verkauf prüfen lassen.
 - Keine Adminrechte voraussetzen, keine Konsolenfenster (CREATE_NO_WINDOW), alle
@@ -178,5 +180,6 @@ mitdenken:
    blendet am Jobende aus; nicht bei «Nur ISO»/Löschen. ISO mit Menü per CLI
    und GUI erzeugt und Menübild geprüft; **Navigation im Player/VLC noch nicht getestet**.
 8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig
-9. ⬜ Paketierung für den Microsoft Store: LGPL-ffmpeg-Build, Tools als Sidecar,
-   THIRD_PARTY_NOTICES, Fonts lokal, Installer (MSIX/MSI), Signierung, Store-Eintrag
+9. 🟡 Paketierung für den Microsoft Store (Details: `backlog/`): MSIX mit Tools aus dem
+   Manifest ✅, GPL-Entscheid ✅, Notices + «Über»-Dialog ✅, Schriften lokal ✅;
+   offen: Quellcode-Angebot/Kontakt, Store-Eintrag (CHG-006), Partner Center (CHG-007)

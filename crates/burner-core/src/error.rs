@@ -1,0 +1,43 @@
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("required tool not found: {0} (run `burner doctor`)")]
+    ToolMissing(&'static str),
+
+    #[error("input file not found: {0}")]
+    InputMissing(PathBuf),
+
+    #[error("no input given")]
+    NoInput,
+
+    #[error("content does not fit: needs {needed_mb} MB, medium holds {capacity_mb} MB")]
+    DoesNotFit { needed_mb: u64, capacity_mb: u64 },
+
+    #[error("command `{program}` failed with exit code {code:?}")]
+    CommandFailed { program: String, code: Option<i32> },
+
+    #[error("burning backend not implemented yet: {0}")]
+    NotImplemented(&'static str),
+
+    #[error("drive not found: {0} (run `burner drives`)")]
+    DriveNotFound(String),
+
+    #[error("no medium in drive")]
+    NoMedia,
+
+    #[error("medium cannot be written: {0}")]
+    MediaNotWritable(String),
+
+    #[error("medium is not blank ({0}); erase it first with `burner erase`")]
+    MediaNotBlank(String),
+
+    /// Error from an operating system API (e.g. IMAPI2 HRESULT).
+    #[error("{0}")]
+    Platform(String),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

@@ -1,0 +1,8 @@
+/target
+/tools
+/work
+*.iso
+*.mpg
+*.m2ts
+Cargo.lock.bak
+.DS_Store

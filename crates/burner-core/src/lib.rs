@@ -1,0 +1,19 @@
+//! Core library for DVDBurnerRust.
+//!
+//! The library never spawns processes directly from business logic. Pipelines
+//! produce [`command::PlannedCommand`]s which a [`runner::Runner`] executes (or
+//! prints, in dry-run mode).
+
+pub mod burn;
+pub mod capacity;
+pub mod command;
+pub mod error;
+pub mod image;
+#[cfg(windows)]
+mod imapi2;
+pub mod job;
+pub mod pipeline;
+pub mod runner;
+pub mod tools;
+
+pub use error::{Error, Result};

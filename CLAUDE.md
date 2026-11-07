@@ -1,0 +1,95 @@
+# DVDBurnerRust – Projektkontext für Claude Code
+
+Privates Hobbyprojekt: eigene Brennsoftware in Rust für
+1. **Daten-Discs** (CD/DVD/BD, ISO 9660 + Joliet bzw. UDF)
+2. **Video-DVDs**, die im normalen TV-DVD-Player laufen (DVD-Video, `VIDEO_TS`)
+3. **Blu-ray-Video-Discs** für Standalone-BD-Player (`BDMV`, unverschlüsselt)
+
+Ausführliche Anforderungen: `docs/PRD.md`. Architektur: `docs/architecture.md`.
+Kommunikationssprache mit dem Nutzer: **Deutsch** (Schweizer Schreibweise, kein ß).
+Code, Identifier, Commit-Messages: Englisch.
+
+## Leitprinzip
+
+**Nicht das Rad neu erfinden – orchestrieren.** Das Brennen und das Encoding
+übernehmen bewährte Werkzeuge bzw. Betriebssystem-APIs. Unser Mehrwert ist die
+Pipeline, die Validierung (passt es auf die Disc? spielt es der Player ab?) und
+eine einfache Bedienung.
+
+| Aufgabe | Werkzeug |
+|---|---|
+| Video analysieren | `ffprobe` |
+| Video transkodieren (MPEG-2 PAL / H.264) | `ffmpeg` |
+| DVD-Video-Struktur (`VIDEO_TS`, einfache Menüs) | `dvdauthor` |
+| Blu-ray-Struktur (`BDMV`, M2TS, MPLS/CLPI) | `tsMuxeR` |
+| Image + Brennen unter **Windows** (Hauptplattform) | **IMAPI2** / IMAPI2FS (COM, via `windows`-Crate) |
+| Image + Brennen unter Linux/macOS | `xorriso` |
+
+Externe Tools werden über `burner_core::tools` gesucht (PATH oder `./tools/`).
+`burner doctor` zeigt, was fehlt.
+
+## Repository-Struktur
+
+```
+Cargo.toml                 Workspace
+crates/burner-core/        Bibliothek: Job-Modell, Pipeline, Tool-Erkennung, Burner-Backends
+crates/burner-cli/         CLI (`burner`) – erster Frontend, für Tests und Power-User
+(später) app/              Tauri-GUI (Rust-Backend = burner-core, Web-Frontend)
+docs/                      PRD, Architektur
+```
+
+## Befehle
+
+```powershell
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+cargo run -p burner-cli -- doctor
+cargo run -p burner-cli -- drives
+cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  C:\Bilder\2025
+cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  --burn D: --verify C:\Bilder\2025
+cargo run -p burner-cli -- burn   --drive D: fotos.iso
+cargo run -p burner-cli -- erase  --drive D:            # CD-RW / DVD-RW
+cargo run -p burner-cli -- dvd    --title Ferien  --out ferien.iso --dry-run video1.mp4 video2.mov
+cargo run -p burner-cli -- bluray --title Ferien  --out ferien_bd.iso --dry-run video.mp4
+```
+
+`--dry-run` gibt nur die geplanten externen Befehle aus – ideal zum Testen ohne
+Rohlinge und ohne installierte Tools.
+
+## Konventionen
+
+- Rust stable, Edition 2021. Fehler: `thiserror` in core, `anyhow` in der CLI.
+- Externe Prozesse **nie** direkt in Business-Logik starten: Schritte erzeugen
+  `PlannedCommand`s (Programm + Argumente), ein `Runner` führt sie aus. So bleibt
+  die Pipeline unit-testbar (Tests prüfen die erzeugten Argumente).
+- Windows-spezifischer Code hinter `#[cfg(windows)]`, xorriso-Backend hinter
+  `#[cfg(not(windows))]`; beide implementieren den Trait `Burner`.
+- Keine echten Brennvorgänge in Tests. Brennen nur nach expliziter Bestätigung.
+- Testmedien: DVD-RW / BD-RE. Images vorab mit VLC prüfen (ISO mounten / öffnen).
+
+## Fachliche Eckwerte (nicht vergessen)
+
+- DVD-Video PAL: 720×576, 25 fps, MPEG-2 bis ~9.8 Mbit/s total, Audio AC3 48 kHz
+  (oder MP2). 4:3 oder 16:9 (anamorph). Dateisystem UDF 1.02 + ISO 9660 Bridge.
+- Kapazität: DVD-5 4.7 GB (≈ 4 482 MiB), DVD-9 8.5 GB, BD-25 ≈ 23.3 GiB, BD-50.
+  Bitrate so wählen, dass Gesamtdauer × Bitrate + Overhead passt.
+- Blu-ray: H.264 (High@4.1) oder HEVC (nur UHD-Player!), 1920×1080, Audio AC3 /
+  E-AC3 / LPCM. Dateisystem UDF 2.50. Kein AACS für eigene Inhalte nötig.
+- Player-Kompatibilität: DVD-R ist am verlässlichsten; ältere Player mögen
+  DVD+R teils nur mit Booktype DVD-ROM. Manche BD-Player lesen kein BD-R LTH.
+- Kopierschutz (CSS/AACS) umgehen ist **nicht** Teil des Projekts.
+
+## Roadmap (Stand: Start)
+
+1. ✅ Projektgerüst, CLI, Tool-Erkennung, Dry-Run-Pipelines
+2. 🟡 Daten-Disc: Image bauen + brennen (Windows: IMAPI2 in `imapi2.rs` – Laufwerke,
+   ISO-Build, Brennen, Löschen implementiert; ISO-Build verifiziert, echter Brenntest
+   auf Rohling und Brenn-Fortschritt offen; xorriso-Backend noch TODO)
+3. ⬜ Video-DVD ohne Menü (Autoplay, Titel hintereinander, Kapitel alle 5 min)
+4. ⬜ Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen
+5. ⬜ Blu-ray ohne Menü (tsMuxeR)
+6. ⬜ Tauri-GUI (Drag & Drop, Fortschritt, Laufwerkswahl)
+7. ⬜ Video-DVD mit einfachem Menü (dvdauthor + Hintergrundbild + Buttons)
+8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig

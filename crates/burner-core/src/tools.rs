@@ -7,15 +7,17 @@ pub enum Tool {
     Ffmpeg,
     Ffprobe,
     Dvdauthor,
+    Spumux,
     TsMuxer,
     Xorriso,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [
+    pub const ALL: [Tool; 6] = [
         Tool::Ffmpeg,
         Tool::Ffprobe,
         Tool::Dvdauthor,
+        Tool::Spumux,
         Tool::TsMuxer,
         Tool::Xorriso,
     ];
@@ -25,6 +27,7 @@ impl Tool {
             Tool::Ffmpeg => "ffmpeg",
             Tool::Ffprobe => "ffprobe",
             Tool::Dvdauthor => "dvdauthor",
+            Tool::Spumux => "spumux",
             Tool::TsMuxer => "tsMuxeR",
             Tool::Xorriso => "xorriso",
         }
@@ -36,6 +39,7 @@ impl Tool {
             Tool::Ffmpeg => "Video-DVD / Blu-ray: transcoding",
             Tool::Ffprobe => "Video-DVD / Blu-ray: input analysis",
             Tool::Dvdauthor => "Video-DVD: VIDEO_TS structure",
+            Tool::Spumux => "Video-DVD: menu buttons (part of dvdauthor)",
             Tool::TsMuxer => "Blu-ray: BDMV structure + ISO",
             Tool::Xorriso => "Image + burning (Linux/macOS; optional on Windows)",
         }
@@ -46,7 +50,7 @@ impl Tool {
     /// (together with the DLLs it needs), so it lives in `tools/dvdstyler/`.
     fn local_subdirs(self) -> &'static [&'static str] {
         match self {
-            Tool::Dvdauthor => &["dvdstyler"],
+            Tool::Dvdauthor | Tool::Spumux => &["dvdstyler"],
             _ => &[],
         }
     }
@@ -54,7 +58,7 @@ impl Tool {
     /// Well-known install locations checked after PATH.
     fn install_dirs(self) -> Vec<PathBuf> {
         let mut dirs = Vec::new();
-        if cfg!(windows) && self == Tool::Dvdauthor {
+        if cfg!(windows) && matches!(self, Tool::Dvdauthor | Tool::Spumux) {
             for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
                 if let Some(base) = std::env::var_os(var) {
                     let base = PathBuf::from(base);

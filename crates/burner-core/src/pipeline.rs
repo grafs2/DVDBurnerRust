@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use crate::command::PlannedCommand;
 use crate::image::{ImageKind, ImageSpec};
-use crate::job::{AspectRatio, DiscJob, DiscKind};
+use crate::job::{AspectRatio, DiscJob, DiscKind, DvdMenu};
 use crate::probe::VideoInfo;
 use crate::runner::Runner;
 use crate::tools::{Tool, Toolbox};
-use crate::{bluray, capacity};
+use crate::{bluray, capacity, menu, menu_theme};
 use crate::{Error, Result};
 
 /// A file the pipeline writes before running commands (e.g. dvdauthor XML).
@@ -89,7 +89,8 @@ impl<'a> Planner<'a> {
                 title,
                 aspect,
                 chapter_minutes,
-            } => self.plan_dvd(job, videos, title, *aspect, *chapter_minutes),
+                menu,
+            } => self.plan_dvd(job, videos, title, *aspect, *chapter_minutes, menu.as_ref()),
             DiscKind::BluRay {
                 title,
                 chapter_minutes,
@@ -128,6 +129,7 @@ impl<'a> Planner<'a> {
         title: &str,
         aspect: AspectRatio,
         chapter_minutes: u32,
+        menu: Option<&DvdMenu>,
     ) -> Result<Plan> {
         if videos.len() != job.inputs.len() {
             return Err(Error::ProbeFailed(format!(
@@ -167,12 +169,20 @@ impl<'a> Planner<'a> {
             plan.temp.push(out);
         }
 
-        plan.files.push(PlannedFile {
-            path: xml_path.clone(),
-            contents: dvdauthor_xml(&dvd_dir, &titles, aspect),
-        });
+        let menus = match menu {
+            Some(m) => Some(self.plan_menu(&mut plan, job, videos, title, m, &ffmpeg)?),
+            None => None,
+        };
+        plan.files.insert(
+            0,
+            PlannedFile {
+                path: xml_path.clone(),
+                contents: dvdauthor_xml(&dvd_dir, &titles, aspect, menus.as_ref()),
+            },
+        );
+        let what = if menus.is_some() { "menu" } else { "autoplay" };
         plan.commands.push(
-            PlannedCommand::new("Author DVD-Video (VIDEO_TS, autoplay)", dvdauthor)
+            PlannedCommand::new(format!("Author DVD-Video (VIDEO_TS, {what})"), dvdauthor)
                 // Without menus dvdauthor cannot infer the VMGM video format.
                 .env("VIDEO_FORMAT", "PAL")
                 .arg("-x")
@@ -201,6 +211,89 @@ impl<'a> Planner<'a> {
             );
         }
         Ok(plan)
+    }
+
+    /// Menu pages: text files + filtergraph, render, button PNGs, spumux.
+    fn plan_menu(
+        &self,
+        plan: &mut Plan,
+        job: &DiscJob,
+        videos: &[VideoInfo],
+        title: &str,
+        spec: &DvdMenu,
+        ffmpeg: &Path,
+    ) -> Result<MenuAuthoring> {
+        let spumux = self.tools.resolve(Tool::Spumux, self.dry_run)?;
+        let fonts = match menu::find_fonts(self.tools.local_dir.as_deref()) {
+            Some(f) => f,
+            None if self.dry_run => menu::FontSet::dummy(),
+            None => return Err(Error::ToolMissing("Schriftart (TTF) für das DVD-Menü")),
+        };
+        let theme = menu_theme::theme(&spec.theme);
+        let dir = job.work_dir.join("menu");
+        plan.clean_dirs.push(dir.clone());
+        plan.temp.push(dir.clone());
+
+        let names: Vec<String> = videos
+            .iter()
+            .enumerate()
+            .map(|(i, v)| match spec.names.get(i).map(|s| s.trim()) {
+                Some(n) if !n.is_empty() => n.to_string(),
+                // "ferien_tag_1" reads better as "ferien tag 1".
+                _ => v
+                    .path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().replace('_', " "))
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let durations: Vec<f64> = videos.iter().map(|v| v.duration_s).collect();
+        let pages = menu::layout(&names, &durations, theme);
+        let mut mpgs = Vec::new();
+        for page in &pages {
+            let n = page.index + 1;
+            let texts = menu::page_texts(page, title, &dir, theme);
+            for t in &texts {
+                plan.files.push(PlannedFile {
+                    path: t.file.clone(),
+                    contents: t.contents.clone(),
+                });
+            }
+            let graph = dir.join(format!("p{n}_graph.txt"));
+            plan.files.push(PlannedFile {
+                path: graph.clone(),
+                contents: menu::page_graph(
+                    page,
+                    &texts,
+                    theme,
+                    &fonts,
+                    spec.background.is_some(),
+                    menu::GraphTarget::Disc,
+                ),
+            });
+            let still = dir.join(format!("menu_{n}_bg.mpg"));
+            plan.commands.push(menu::render_page_command(
+                ffmpeg,
+                page,
+                spec.background.as_deref(),
+                &graph,
+                &still,
+            ));
+            let hl = dir.join(format!("p{n}_highlight.png"));
+            let sel = dir.join(format!("p{n}_select.png"));
+            plan.commands
+                .push(menu::highlight_command(ffmpeg, page, theme, &hl, &sel));
+            let xml = dir.join(format!("p{n}_spumux.xml"));
+            plan.files.push(PlannedFile {
+                path: xml.clone(),
+                contents: menu::spumux_xml(page, &hl, &sel),
+            });
+            let out = dir.join(format!("menu_{n}.mpg"));
+            plan.commands
+                .push(menu::spumux_command(&spumux, page, &xml, &still, &out));
+            mpgs.push(out);
+        }
+        Ok(MenuAuthoring { pages, mpgs })
     }
 
     fn plan_bluray(
@@ -406,17 +499,60 @@ struct DvdTitle {
     chapters: Option<String>,
 }
 
-/// dvdauthor project: no menu, disc starts title 1 automatically and plays
-/// all titles one after another.
-fn dvdauthor_xml(dest: &Path, titles: &[DvdTitle], aspect: AspectRatio) -> String {
+/// Menu pages and their finished (spumuxed) MPEGs.
+struct MenuAuthoring {
+    pages: Vec<menu::MenuPage>,
+    mpgs: Vec<PathBuf>,
+}
+
+/// dvdauthor project. Without menu the disc starts title 1 automatically
+/// and plays all titles one after another; with menu it starts on menu
+/// page 1 and returns there after each title.
+fn dvdauthor_xml(
+    dest: &Path,
+    titles: &[DvdTitle],
+    aspect: AspectRatio,
+    menus: Option<&MenuAuthoring>,
+) -> String {
     let widescreen = match aspect {
         AspectRatio::SixteenNine => " widescreen=\"nopanscan\"",
         AspectRatio::FourThree => "",
     };
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     s += &format!("<dvdauthor dest=\"{}\">\n", xml_escape(&path_str(dest)));
-    s += "  <vmgm>\n    <fpc>jump title 1;</fpc>\n  </vmgm>\n";
-    s += "  <titleset>\n    <titles>\n";
+    match menus {
+        None => s += "  <vmgm>\n    <fpc>jump title 1;</fpc>\n  </vmgm>\n",
+        Some(m) => {
+            s += "  <vmgm>\n    <fpc>g0 = 0; g1 = 0; jump vmgm menu 1;</fpc>\n    <menus>\n";
+            s += "      <video format=\"pal\" aspect=\"4:3\"/>\n      <audio format=\"ac3\"/>\n";
+            for (page, mpg) in m.pages.iter().zip(&m.mpgs) {
+                let entry = if page.index == 0 {
+                    " entry=\"title\""
+                } else {
+                    ""
+                };
+                s += &format!("      <pgc{entry}>\n");
+                s += "        <pre>if (g1 gt 0) { button = g1; g1 = 0; }</pre>\n";
+                s += &format!(
+                    "        <vob file=\"{}\" pause=\"inf\"/>\n",
+                    xml_escape(&path_str(mpg))
+                );
+                for (i, cmd) in menu::button_commands(page).iter().enumerate() {
+                    s += &format!("        <button name=\"b{}\">{cmd}</button>\n", i + 1);
+                }
+                s += "      </pgc>\n";
+            }
+            s += "    </menus>\n  </vmgm>\n";
+        }
+    }
+    s += "  <titleset>\n";
+    if menus.is_some() {
+        // The remote's "menu" key in a title goes to the titleset root menu.
+        s += "    <menus>\n      <video format=\"pal\" aspect=\"4:3\"/>\n";
+        s += "      <pgc entry=\"root\">\n        <pre>jump vmgm menu 1;</pre>\n      </pgc>\n";
+        s += "    </menus>\n";
+    }
+    s += "    <titles>\n";
     s += &format!(
         "      <video format=\"pal\" aspect=\"{}\"{widescreen}/>\n",
         aspect.as_ffmpeg()
@@ -428,10 +564,10 @@ fn dvdauthor_xml(dest: &Path, titles: &[DvdTitle], aspect: AspectRatio) -> Strin
             .as_ref()
             .map(|c| format!(" chapters=\"{c}\""))
             .unwrap_or_default();
-        let post = if i + 1 < titles.len() {
-            format!("jump title {};", i + 2)
-        } else {
-            "exit;".to_string()
+        let post = match menus {
+            Some(m) => menu::title_post(&m.pages, i, titles.len()),
+            None if i + 1 < titles.len() => format!("jump title {};", i + 2),
+            None => "exit;".to_string(),
         };
         s += "      <pgc>\n";
         s += &format!(
@@ -518,6 +654,7 @@ mod tests {
             title: "Ferien".into(),
             aspect: AspectRatio::SixteenNine,
             chapter_minutes,
+            menu: None,
         }
     }
 
@@ -635,6 +772,52 @@ mod tests {
         assert!(xml.contains("chapters=\"0,0:05:00,0:10:00\""));
         assert!(xml.contains("title_02.mpg"));
         assert_eq!(xml.matches("<pgc>").count(), 2);
+    }
+
+    #[test]
+    fn dvd_menu_plan_renders_pages_and_links_titles() {
+        let tb = Toolbox::default();
+        let inputs: Vec<String> = (1..=10).map(|i| format!("clip{i}.mp4")).collect();
+        let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+        let kind = DiscKind::DvdVideo {
+            title: "Ferien".into(),
+            aspect: AspectRatio::SixteenNine,
+            chapter_minutes: 0,
+            menu: Some(DvdMenu {
+                background: None,
+                names: vec!["Ankunft".into()],
+                theme: "classic".into(),
+            }),
+        };
+        let plan = planner(&tb, true)
+            .plan(&job(kind, &inputs), &videos(&inputs, 60.0))
+            .unwrap();
+        // 10 titles + 2 pages x (render, highlight, spumux) + dvdauthor
+        assert_eq!(plan.commands.len(), 10 + 6 + 1);
+        let spumux = &plan.commands[12];
+        assert!(spumux
+            .stdin_file
+            .as_ref()
+            .unwrap()
+            .ends_with("menu_1_bg.mpg"));
+        assert!(spumux.stdout_file.as_ref().unwrap().ends_with("menu_1.mpg"));
+        assert!(plan.commands[16].description.contains("menu"));
+        let menu_dir = PathBuf::from("work").join("menu");
+        assert!(plan.clean_dirs.contains(&menu_dir));
+        assert!(plan.temp.contains(&menu_dir));
+        assert!(plan.files.iter().any(|f| f.contents == "1  Ankunft"));
+        assert!(plan.files.iter().any(|f| f.contents == "2  clip2"));
+
+        let xml = &plan.files[0].contents;
+        assert!(xml.contains("<fpc>g0 = 0; g1 = 0; jump vmgm menu 1;</fpc>"));
+        assert!(xml.contains("<pgc entry=\"title\">"));
+        assert!(xml.contains("menu_2.mpg\" pause=\"inf\""));
+        assert!(xml.contains("<button name=\"b1\">g0 = 1; jump title 1;</button>"));
+        assert!(xml.contains("<pre>jump vmgm menu 1;</pre>"));
+        assert!(
+            xml.contains("<post>if (g0 == 1) jump title 2; g1 = 2048; call vmgm menu 1;</post>")
+        );
+        assert_eq!(xml.matches("<pgc>").count(), 10 + 1);
     }
 
     #[test]

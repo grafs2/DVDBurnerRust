@@ -9,12 +9,12 @@ use burner_core::burn::{
     default_burner, select_drive, BurnOptions, BurnPhase, BurnProgress, DriveInfo, ProgressFn,
 };
 use burner_core::inputs::{self, SortOrder};
-use burner_core::job::{AspectRatio, DiscJob, DiscKind, MediaSize};
+use burner_core::job::{AspectRatio, DiscJob, DiscKind, DvdMenu, MediaSize};
 use burner_core::pipeline::{self, Event, Plan, Planner};
 use burner_core::probe::{self, VideoInfo};
 use burner_core::runner::Runner;
 use burner_core::tools::{Tool, Toolbox};
-use burner_core::{bluray, capacity};
+use burner_core::{bluray, capacity, menu, menu_theme};
 use clap::{Parser, Subcommand, ValueEnum};
 use progress::Bar;
 
@@ -73,6 +73,16 @@ enum Cmd {
         /// Chapter interval in minutes (0 = none).
         #[arg(long, default_value_t = 5)]
         chapters: u32,
+        /// Start with a simple menu (play all + one button per title)
+        /// instead of playing the titles right away.
+        #[arg(long)]
+        menu: bool,
+        /// Background image for the menu (implies --menu).
+        #[arg(long, value_name = "BILD")]
+        menu_bg: Option<PathBuf>,
+        /// Menu design (see `burner menu-preview --list`; implies --menu).
+        #[arg(long, value_name = "DESIGN")]
+        menu_theme: Option<String>,
         /// Assumed total duration in seconds for dry runs without ffprobe.
         #[arg(long)]
         duration: Option<f64>,
@@ -122,6 +132,25 @@ enum Cmd {
         #[command(flatten)]
         flags: BurnFlags,
         image: PathBuf,
+    },
+    /// Preview images of the DVD menu designs (PNG, page 1).
+    MenuPreview {
+        /// Design id, or `all`.
+        #[arg(long, default_value = "all")]
+        theme: String,
+        /// List the available designs.
+        #[arg(long)]
+        list: bool,
+        #[arg(long, default_value = "Ferien 2025")]
+        title: String,
+        /// Background image instead of the design's own background.
+        #[arg(long, value_name = "BILD")]
+        bg: Option<PathBuf>,
+        /// Output directory.
+        #[arg(long, short, default_value = ".")]
+        out: PathBuf,
+        /// Example title names (default: a few sample names).
+        names: Vec<String>,
     },
     /// Erase a rewritable medium (CD-RW, DVD-RW).
     Erase {
@@ -225,6 +254,14 @@ fn main() -> Result<()> {
             image,
         } => burn(&drive, &image, &flags, dry),
         Cmd::Erase { drive, full, yes } => erase(&drive, full, yes, dry),
+        Cmd::MenuPreview {
+            theme,
+            list,
+            title,
+            bg,
+            out,
+            names,
+        } => menu_preview(&tb, &theme, list, &title, bg.as_deref(), &out, names),
         Cmd::Data {
             label,
             media,
@@ -257,6 +294,9 @@ fn main() -> Result<()> {
             media,
             aspect,
             chapters,
+            menu,
+            menu_bg,
+            menu_theme,
             duration,
             keep_work,
             out,
@@ -266,6 +306,11 @@ fn main() -> Result<()> {
         } => {
             let videos = analyze_all(&tb, &inputs, duration, dry, sort.into())?;
             print_videos(&videos);
+            let menu = (menu || menu_bg.is_some() || menu_theme.is_some()).then(|| DvdMenu {
+                background: menu_bg,
+                names: Vec::new(),
+                theme: menu_theme.unwrap_or_else(|| "classic".into()),
+            });
             let inputs: Vec<PathBuf> = videos.iter().map(|v| v.path.clone()).collect();
             let aspect = match aspect {
                 Aspect::Auto => probe::choose_aspect(&videos),
@@ -277,6 +322,7 @@ fn main() -> Result<()> {
                     title,
                     aspect,
                     chapter_minutes: chapters,
+                    menu,
                 },
                 media: media.into(),
                 inputs,
@@ -407,6 +453,71 @@ fn print_videos(videos: &[VideoInfo]) {
         );
     }
     println!();
+}
+
+fn menu_preview(
+    tb: &Toolbox,
+    theme: &str,
+    list: bool,
+    title: &str,
+    bg: Option<&Path>,
+    out: &Path,
+    names: Vec<String>,
+) -> Result<()> {
+    if list {
+        for t in &menu_theme::THEMES {
+            println!("{:<11} {:<17} {}", t.id, t.name, t.description);
+        }
+        return Ok(());
+    }
+    let ffmpeg = tb.resolve(Tool::Ffmpeg, false)?;
+    let fonts = menu::find_fonts(tb.local_dir.as_deref()).context("keine Schriftart gefunden")?;
+    let names = if names.is_empty() {
+        [
+            "Ankunft am See",
+            "Bootsfahrt",
+            "Geburtstag Oma",
+            "Wanderung Maggiatal",
+            "Abschied",
+        ]
+        .map(String::from)
+        .to_vec()
+    } else {
+        names
+    };
+    let durations: Vec<f64> = (0..names.len()).map(|i| 95.0 + 137.0 * i as f64).collect();
+    let themes: Vec<&menu_theme::Theme> = if theme == "all" {
+        menu_theme::THEMES.iter().collect()
+    } else {
+        vec![menu_theme::theme(theme)]
+    };
+    std::fs::create_dir_all(out)?;
+    let work = std::env::temp_dir().join(format!("burner-menu-preview-{}", std::process::id()));
+    let runner = Runner::new(false);
+    for t in themes {
+        let dir = work.join(t.id);
+        let png = out.join(format!("menu_{}.png", t.id));
+        let (files, cmd) = menu::plan_preview(
+            &ffmpeg,
+            t,
+            &fonts,
+            title,
+            &names,
+            &durations,
+            bg,
+            0,
+            &dir,
+            Some(&png),
+        );
+        std::fs::create_dir_all(&dir)?;
+        for (p, c) in files {
+            std::fs::write(p, c)?;
+        }
+        runner.run(&cmd, &mut |_| {})?;
+        println!("{:<11} {}", t.id, png.display());
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    Ok(())
 }
 
 fn run_plan(plan: &Plan, dry: bool) -> Result<()> {

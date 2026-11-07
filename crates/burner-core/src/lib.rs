@@ -15,6 +15,8 @@ pub mod image;
 mod imapi2;
 pub mod inputs;
 pub mod job;
+pub mod menu;
+pub mod menu_theme;
 pub mod pipeline;
 pub mod probe;
 pub mod runner;

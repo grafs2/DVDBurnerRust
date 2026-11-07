@@ -15,6 +15,10 @@ pub struct PlannedCommand {
     pub progress_duration_s: Option<f64>,
     /// The command prints `NN.N% complete` lines (tsMuxeR).
     pub percent_progress: bool,
+    /// Feed this file to stdin (e.g. spumux reads the MPEG from stdin).
+    pub stdin_file: Option<PathBuf>,
+    /// Write stdout to this file instead of capturing it.
+    pub stdout_file: Option<PathBuf>,
 }
 
 impl PlannedCommand {
@@ -26,7 +30,16 @@ impl PlannedCommand {
             env: Vec::new(),
             progress_duration_s: None,
             percent_progress: false,
+            stdin_file: None,
+            stdout_file: None,
         }
+    }
+
+    /// Redirect stdin from `input` and stdout to `output`.
+    pub fn with_redirect(mut self, input: impl Into<PathBuf>, output: impl Into<PathBuf>) -> Self {
+        self.stdin_file = Some(input.into());
+        self.stdout_file = Some(output.into());
+        self
     }
 
     /// Mark this command as printing `NN.N% complete` progress lines.
@@ -73,6 +86,12 @@ impl fmt::Display for PlannedCommand {
             } else {
                 write!(f, " {a}")?;
             }
+        }
+        if let Some(p) = &self.stdin_file {
+            write!(f, " < \"{}\"", p.display())?;
+        }
+        if let Some(p) = &self.stdout_file {
+            write!(f, " > \"{}\"", p.display())?;
         }
         Ok(())
     }

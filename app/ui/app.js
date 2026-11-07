@@ -31,6 +31,20 @@ const MOCK_VIDEOS = {
   'Ferien Tessin – Tag 2.mp4': { w: 1920, h: 1080, fps: 25, codec: 'h264', audio: true, shape: 'wide', dur: 1810, date: '2025-07-13T09:10' },
 };
 
+const MOCK_THEMES = [
+  ['classic', 'Klassisch', 'Schlicht: Verlauf, Systemschrift', '#26093f', '#ffffff'],
+  ['outrun', 'Neon-Highway', 'Synthwave der 80er: Raster, gestreifte Sonne, Neon', '#2a0838', '#ff2fb9'],
+  ['vhs', 'VHS-Rekorder', 'Blauer Videorekorder-Bildschirm mit Bildschirmanzeige', '#1030c8', '#ffffff'],
+  ['arcade', 'Arcade', 'Spielhalle: Pixelschrift, Sternenhimmel, Highscore-Tafel', '#000000', '#ffe600'],
+  ['memphis', 'Memphis', 'Bunte Muster der 80er: Punkte, Zickzack, Pastell', '#fff3e0', '#ff3e8a'],
+  ['sunset', 'Sunset Beach', 'Sonnenuntergang am Meer, geschwungene Leuchtschrift', '#ff8a6b', '#ffffff'],
+  ['videotext', 'Videotext', 'Teletext-Seite: schwarzer Grund, Blockfarben, Farbtasten', '#000000', '#00ffff'],
+  ['chrome', 'Chrom & Laser', 'Actionfilm-Look: Chromschrift, Laserstrahlen, Sterne', '#0a1a4a', '#e8eef8'],
+  ['rave', 'Rave 90', '90er-Party: Neongrün, Warnstreifen, Filzstift', '#000000', '#39ff14'],
+  ['cartoon', 'Cartoon-Samstag', 'Samstagmorgen-Trickfilm: Schleim, Orange, Comicschrift', '#ff8a00', '#ffffff'],
+  ['camcorder', 'Camcorder', 'Sucher einer Videokamera: REC, Akku, Fokusrahmen', '#2a2a2e', '#ffffff'],
+];
+
 let mockCancel = false;
 const MOCK = {
   list_drives: () => [
@@ -45,12 +59,14 @@ const MOCK = {
     { name: 'ffmpeg', required: true, path: 'C:\\ffmpeg\\bin\\ffmpeg.exe' },
     { name: 'ffprobe', required: true, path: 'C:\\ffmpeg\\bin\\ffprobe.exe' },
     { name: 'dvdauthor', required: true, path: 'tools\\dvdstyler\\dvdauthor.exe' },
+    { name: 'spumux', required: true, path: 'tools\\dvdstyler\\spumux.exe' },
     { name: 'tsMuxeR', required: true, path: null },
     { name: 'xorriso', required: false, path: null },
   ],
   initial_inputs: () => [],
   pick_videos: () => Object.keys(MOCK_VIDEOS).map(n => 'C:\\Videos\\' + n),
-  pick_files: ({ folders, extensions }) => extensions ? ['C:\\Users\\Demo\\Videos\\Ferien.iso']
+  pick_files: ({ folders, extensions }) => extensions && extensions.includes('jpg') ? ['C:\\Bilder\\Strand.jpg']
+    : extensions ? ['C:\\Users\\Demo\\Videos\\Ferien.iso']
     : folders ? ['C:\\Bilder\\2025'] : ['C:\\Dokumente\\Steuern 2024.pdf', 'C:\\Dokumente\\Lebenslauf.docx'],
   expand_inputs: ({ paths }) => paths,
   analyze_video: ({ path }) => {
@@ -64,6 +80,20 @@ const MOCK = {
     };
   },
   thumbnail: () => { throw 'kein Vorschaubild im Browser'; },
+  menu_themes: () => MOCK_THEMES.map(([id, name, description]) => ({ id, name, description })),
+  menu_preview: ({ theme, title, paths, names, page }) => {
+    const [, name, , bg, fg] = MOCK_THEMES.find(t => t[0] === theme) || MOCK_THEMES[0];
+    const esc = s => s.replace(/[<&>]/g, '');
+    const first = Math.min(page || 0, Math.max(0, Math.ceil(paths.length / 8) - 1)) * 8;
+    const label = i => (names && names[i] && names[i].trim()) || paths[i].split(/[\\/]/).pop().replace(/\.\w+$/, '').replace(/_/g, ' ');
+    const rows = ['» Alle abspielen', ...paths.slice(first, first + 8).map((p, i) => `${first + i + 1}  ${label(first + i)}`)]
+      .map((r, i) => `<text x="90" y="${150 + i * 38}" font-size="24" fill="${fg}">${esc(r)}</text>`).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 576"><rect width="768" height="576" fill="${bg}"/>`
+      + `<text x="384" y="80" font-size="40" text-anchor="middle" fill="${fg}" font-family="sans-serif">${esc(title)}</text>`
+      + `<rect x="56" y="112" width="656" height="${22 + rows.length * 38}" fill="black" fill-opacity="0.4"/>`
+      + `<g font-family="sans-serif">${rows}</g><text x="384" y="560" font-size="18" text-anchor="middle" fill="${fg}">${esc(name)} (Mock)</text></svg>`;
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  },
   inspect_entry: ({ path }) => {
     const name = path.split(/[\\/]/).pop();
     const isDir = !/\.\w+$/.test(name);
@@ -101,7 +131,8 @@ const MOCK = {
   start_job: async ({ req }) => {
     mockCancel = false;
     const titles = req.paths.map((p, i) => `Titel ${i + 1} umwandeln · ${p.split(/[\\/]/).pop()}`);
-    const steps = req.kind === 'dvd' ? [...titles, 'DVD-Struktur erstellen', 'Image erstellen']
+    const menuSteps = req.menu ? ['Menü Seite 1 zeichnen', 'Menü Seite 1 Tasten markieren', 'Menü Seite 1 Tasten einfügen'] : [];
+    const steps = req.kind === 'dvd' ? [...titles, ...menuSteps, 'DVD-Struktur erstellen', 'Image erstellen']
       : req.kind === 'bluray' ? [...titles, 'Blu-ray-Struktur + Image (tsMuxeR)']
       : req.kind === 'erase' ? ['Disc schnell löschen']
       : req.kind === 'iso' ? [] : ['Image erstellen'];
@@ -125,7 +156,7 @@ function invoke(cmd, args = {}) {
   if (cmd === 'start_job') return MOCK.start_job(args);
   return new Promise((res, rej) => setTimeout(() => {
     try { res(MOCK[cmd](args)); } catch (e) { rej(e); }
-  }, cmd === 'analyze_video' ? 300 + Math.random() * 500 : 120));
+  }, cmd === 'analyze_video' ? 300 + Math.random() * 500 : cmd === 'menu_preview' ? 400 : 120));
 }
 
 // --------------------------------------------------------------- helpers
@@ -142,6 +173,7 @@ const MEDIA_OPTIONS = {
 /** Tools each tab needs (names as reported by `doctor`). */
 const TAB_TOOLS = { dvd: ['ffmpeg', 'ffprobe', 'dvdauthor'], bluray: ['ffmpeg', 'ffprobe', 'tsMuxeR'], data: [], iso: [] };
 const isVideoTab = () => state.tab === 'dvd' || state.tab === 'bluray';
+const tabTools = () => (TAB_TOOLS[state.tab] || []).concat(state.tab === 'dvd' && state.dvd.menu.on ? ['spumux'] : []);
 /** Steps that must not be interrupted. */
 const uncancellable = step => step === 'Brennen' || /löschen/i.test(step || '');
 
@@ -208,7 +240,7 @@ const state = {
   tools: [],
   tab: 'dvd',
   /** Per tab: list items + disc settings. */
-  dvd: { items: [], title: '', media: 'dvd5', mediaTouched: false },
+  dvd: { items: [], title: '', media: 'dvd5', mediaTouched: false, menu: { on: false, theme: 'outrun', bg: null } },
   data: { items: [], title: '', media: 'dvd5', mediaTouched: false },
   bluray: { items: [], title: '', media: 'bd25', mediaTouched: false },
   iso: { items: [], title: '', media: 'dvd5', mediaTouched: false },
@@ -434,8 +466,29 @@ function renderItem(t, index) {
   li.append(thumb);
 
   const text = el('span');
-  const name = el('div', 'name', t.name);
-  name.title = t.path;
+  const canRename = state.tab === 'dvd' && !state.job;
+  let name;
+  if (canRename && state.renaming === t.path) {
+    name = el('input', 'input name-edit');
+    name.value = state.renameDraft;
+    name.placeholder = defaultMenuName(t);
+    name.maxLength = 60;
+    name.setAttribute('aria-label', 'Name im DVD-Menü');
+    name.addEventListener('input', () => { state.renameDraft = name.value; });
+    name.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); finishRename(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finishRename(false); }
+    });
+    // Re-rendering the list replaces the input; only a real focus loss ends editing.
+    name.addEventListener('blur', () => setTimeout(() => {
+      if (state.renaming === t.path && !document.activeElement?.classList.contains('name-edit')) finishRename(true);
+    }));
+  } else {
+    name = el('div', 'name', t.label || t.name);
+    if (t.label) name.append(el('span', 'orig', t.name));
+    name.title = canRename ? `${t.path}\nDoppelklick: Name im DVD-Menü ändern` : t.path;
+    if (canRename) name.addEventListener('dblclick', () => startRename(t));
+  }
   const meta = el('div', 'meta', isDvd ? videoMeta(t) : entryMeta(t));
   meta.title = meta.textContent;
   text.append(name, meta);
@@ -455,6 +508,15 @@ function renderItem(t, index) {
     li.append(c, el('span', 'dur', '…'));
   }
 
+  if (canRename) {
+    li.classList.add('renamable');
+    const rn = el('button', 'rename', '✎');
+    rn.type = 'button';
+    rn.title = 'Name im DVD-Menü ändern';
+    rn.setAttribute('aria-label', `${t.label || t.name} umbenennen`);
+    rn.addEventListener('click', () => startRename(t));
+    li.append(rn);
+  }
   const rm = el('button', 'remove', '×');
   rm.type = 'button';
   rm.title = 'Entfernen';
@@ -464,16 +526,57 @@ function renderItem(t, index) {
   return li;
 }
 
+/** Menu text when no own name is set (same rule as the backend). */
+function defaultMenuName(t) {
+  return t.path.split(/[\\/]/).pop().replace(/\.[^.]*$/, '').replace(/_/g, ' ');
+}
+
+function startRename(t) {
+  if (state.job) return;
+  state.renaming = t.path;
+  state.renameDraft = t.label || '';
+  renderList();
+  const input = $('tracks').querySelector('.name-edit');
+  if (input) { input.focus(); input.select(); }
+}
+
+function finishRename(save) {
+  const path = state.renaming;
+  if (!path) return;
+  state.renaming = null;
+  const t = state.dvd.items.find(x => x.path === path);
+  if (t && save) setLabel(t, state.renameDraft);
+  renderList();
+  const li = [...$('tracks').children].find(x => x.dataset.path === path);
+  if (li) li.focus();
+}
+
+function setLabel(t, value) {
+  const v = value.trim();
+  const label = v && v !== defaultMenuName(t) ? v : '';
+  if ((t.label || '') === label) return;
+  t.label = label;
+  touched();
+}
+
 function renderList() {
   const list = $('tracks');
   const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('.track');
   const focusPath = focused && focused.dataset.path;
   list.replaceChildren(...cur().items.map(renderItem));
-  if (focusPath) {
+  const editing = list.querySelector('.name-edit');
+  if (editing) {
+    editing.focus();
+  } else if (focusPath) {
     const again = [...list.children].find(li => li.dataset.path === focusPath);
     if (again) again.focus();
   }
   document.querySelector('.content').classList.toggle('has-tracks', cur().items.length > 0);
+  // Titles finished analysing while the menu editor is open.
+  if ($('editor').open && $('ed-names').querySelectorAll('input').length !== menuTitles().length) {
+    renderEditorNames();
+    renderEditor();
+  }
   updateSummary();
 }
 
@@ -631,7 +734,12 @@ $('add-folder').addEventListener('click', async () => addEntries(await invoke('p
 // Keyboard: Alt+↑/↓ moves (videos), Delete removes, ↑/↓ moves focus.
 $('tracks').addEventListener('keydown', ev => {
   const li = ev.target.closest('.track');
-  if (!li || state.job) return;
+  if (!li || state.job || ev.target.closest('input')) return;
+  if (ev.key === 'F2' && state.tab === 'dvd') {
+    const t = cur().items.find(x => x.path === li.dataset.path);
+    if (t) { ev.preventDefault(); startRename(t); }
+    return;
+  }
   const items = cur().items;
   const i = items.findIndex(t => t.path === li.dataset.path);
   if (ev.altKey && isVideoTab() && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
@@ -651,7 +759,7 @@ $('tracks').addEventListener('keydown', ev => {
 // by Tauri's native file drop on Windows, so rows are moved with pointer events.)
 $('tracks').addEventListener('pointerdown', ev => {
   const row = ev.target.closest('.track');
-  if (!row || !isVideoTab() || state.job || ev.button !== 0 || ev.target.closest('button')) return;
+  if (!row || !isVideoTab() || state.job || ev.button !== 0 || ev.target.closest('button, input')) return;
   const list = $('tracks');
   const startY = ev.clientY;
   let dragging = false;
@@ -813,8 +921,8 @@ async function updateSummary() {
 
   const n = items.length;
   $('listinfo').textContent = n
-    ? `${n} Titel${errors ? ` (${errors} fehlerhaft)` : ''} · Autoplay · ohne Menü`
-    : 'Autoplay · ohne Menü';
+    ? `${n} Titel${errors ? ` (${errors} fehlerhaft)` : ''} · ${playMode()}`
+    : playMode();
   $('sort-name').disabled = $('sort-date').disabled = n < 2 || !!state.job;
   $('clear').disabled = n < 1 || !!state.job;
 
@@ -833,11 +941,13 @@ async function updateSummary() {
       ['Brennen', ''],
     ] : [
       [`${s.titles} Titel → MPEG-2 PAL ${s.aspect}`, s.videoKbps ? `${s.videoKbps} kbit/s` : ''],
+      ...(state.dvd.menu.on ? [[`Menü «${themeName(state.dvd.menu.theme)}»`, state.dvd.menu.bg ? 'eigenes Bild' : '']] : []),
       ['DVD-Struktur (dvdauthor)', $('chapters').value === '0' ? 'ohne Kapitel' : `Kapitel ${$('chapters').value} min`],
       ['Image (UDF 1.02) + Brennen', ''],
     ],
   };
   renderFooter();
+  if (!bd) scheduleMenuPreview();
 }
 
 function setMeter(fraction, fits) {
@@ -981,7 +1091,7 @@ function renderActions() {
   iso.textContent = 'Nur ISO';
   burn.textContent = 'Brennen';
   const p = state.plan || {};
-  const missing = (TAB_TOOLS[state.tab] || []).filter(toolMissing);
+  const missing = tabTools().filter(toolMissing);
   const base = missing.length ? `${missing.join(', ')} fehlt – siehe Tool-Status oben rechts`
     : !p.ready ? p.reason : '';
   iso.disabled = !!base;
@@ -1072,7 +1182,7 @@ listen('job-event', ev => {
 function setBusy(busy) {
   document.querySelector('.app').classList.toggle('busy', busy);
   if (busy) $('erase').hidden = true;
-  for (const id of ['title', 'mediasize', 'aspect', 'chapters', 'verify', 'drive']) $(id).disabled = busy;
+  for (const id of ['title', 'mediasize', 'aspect', 'chapters', 'menu-mode', 'drive', 'menu-edit']) $(id).disabled = busy;
   document.querySelectorAll('.tab, .sortbar .btn').forEach(b => { b.disabled = busy; });
 }
 
@@ -1086,6 +1196,10 @@ function jobRequest(extra) {
     media: t.media,
     aspect: $('aspect').value,
     chapters: Number($('chapters').value),
+    menu: tab === 'dvd' && state.dvd.menu.on,
+    menuTheme: state.dvd.menu.theme,
+    menuBg: state.dvd.menu.bg,
+    names: tab === 'dvd' ? t.items.map(x => x.label || '') : [],
     isoPath: null,
     burn: null,
     ...extra,
@@ -1134,7 +1248,6 @@ $('btn-burn').addEventListener('click', async () => {
   const d = currentDrive();
   const m = d && d.media;
   if (!m || state.job) return;
-  const verify = $('verify').checked;
   const p = state.plan;
   const body = $('confirm-body');
   const dl = el('dl');
@@ -1142,12 +1255,17 @@ $('btn-burn').addEventListener('click', async () => {
   row('Laufwerk', driveLabel(d));
   row('Medium', `${m.kind} · ${m.status}`);
   row('Inhalt', p.headline);
-  row('Prüfen', verify ? 'ja, nach dem Brennen' : 'nein');
-  body.replaceChildren(dl);
+  const check = el('label', 'check');
+  const box = el('input');
+  box.type = 'checkbox';
+  box.checked = !!state.verify;
+  check.append(box, el('span', null, 'Nach dem Brennen prüfen '), el('span', 'label', '(dauert etwa doppelt so lange)'));
+  body.replaceChildren(dl, check);
   if (!m.blank) body.append(el('p', 'warn', `⚠ Der bisherige Inhalt der ${m.kind} wird überschrieben.`));
   body.append(el('p', 'label', 'Während des Brennens das Laufwerk nicht öffnen. Brennen lässt sich nicht abbrechen.'));
   if (await confirmDialog()) {
-    runJob(jobRequest({ burn: { driveId: d.id, verify } }));
+    state.verify = box.checked;
+    runJob(jobRequest({ burn: { driveId: d.id, verify: box.checked } }));
   }
 });
 
@@ -1189,6 +1307,232 @@ function confirmDialog(title = 'Jetzt brennen?', yes = 'Brennen') {
     $('confirm-no').focus();
   });
 }
+
+// ------------------------------------------------------------- DVD menu
+
+state.menuThemes = [];
+const menuCache = new Map();
+let menuTimer = null;
+
+/** List header hint: how the disc starts. */
+const playMode = () => (state.tab === 'dvd' && state.dvd.menu.on ? 'mit Menü' : 'Autoplay · ohne Menü');
+const themeName = id => (state.menuThemes.find(t => t.id === id) || { name: id }).name;
+
+/** Preview arguments: current titles, or sample names while the list is empty. */
+function menuArgs(theme, page = 0) {
+  const ok = state.dvd.items.filter(t => t.status === 'ok');
+  return {
+    theme,
+    title: state.dvd.title.trim() || 'DVD',
+    paths: ok.length ? ok.map(t => t.path) : ['Titel 1.mp4', 'Titel 2.mp4', 'Titel 3.mp4'],
+    names: ok.map(t => t.label || ''),
+    background: state.dvd.menu.bg,
+    page,
+  };
+}
+
+/** Rendered preview (data URL), cached per design + content + page. */
+function menuPreview(theme, page = 0) {
+  const args = menuArgs(theme, page);
+  const key = JSON.stringify(args);
+  if (!menuCache.has(key)) {
+    if (menuCache.size > 80) menuCache.clear();
+    const p = invoke('menu_preview', args);
+    p.catch(() => menuCache.delete(key));
+    menuCache.set(key, p);
+  }
+  return { key, promise: menuCache.get(key) };
+}
+
+function renderMenu() {
+  const m = state.dvd.menu;
+  $('menu-mode').value = m.on ? 'on' : 'off';
+  $('menu-body').hidden = !m.on;
+  const t = state.menuThemes.find(x => x.id === m.theme);
+  $('menu-name').textContent = t ? t.name : m.theme;
+  $('menu-thumb').title = t ? `${t.name} – ${t.description}. Klicken zum Bearbeiten.` : 'Menü bearbeiten';
+  $('menu-edit').classList.toggle('on', m.on);
+  $('menu-edit').textContent = m.on ? 'Menü ✓' : 'Menü …';
+}
+
+function scheduleMenuPreview() {
+  if (!state.dvd.menu.on) return;
+  clearTimeout(menuTimer);
+  menuTimer = setTimeout(async () => {
+    const { key, promise } = menuPreview(state.dvd.menu.theme);
+    const thumb = $('menu-thumb');
+    thumb.classList.add('loading');
+    try {
+      const url = await promise;
+      if (key === JSON.stringify(menuArgs(state.dvd.menu.theme))) $('menu-img').src = url;
+    } catch (e) {
+      console.error('menu_preview', e);
+      $('menu-thumb').title = 'Vorschau nicht möglich: ' + e;
+    } finally {
+      thumb.classList.remove('loading');
+    }
+  }, 350);
+}
+
+function setMenu(changes) {
+  Object.assign(state.dvd.menu, changes);
+  touched();
+  renderMenu();
+  updateSummary();
+  if ($('editor').open) renderEditor();
+}
+
+async function openGallery() {
+  const grid = $('gallery-grid');
+  const cards = state.menuThemes.map(t => {
+    const card = el('button', 'gallery-card loading');
+    card.type = 'button';
+    card.classList.toggle('selected', t.id === state.dvd.menu.theme);
+    const shot = el('div', 'shot');
+    const img = el('img');
+    img.alt = t.name;
+    shot.append(img);
+    card.append(shot, el('strong', null, t.name), el('span', 'label', t.description));
+    card.addEventListener('click', () => {
+      $('gallery').close();
+      setMenu({ theme: t.id });
+    });
+    return { t, card, img };
+  });
+  grid.replaceChildren(...cards.map(c => c.card));
+  $('gallery').showModal();
+  (cards.find(c => c.t.id === state.dvd.menu.theme) || cards[0])?.card.focus();
+  // Render a few at a time – each preview is an ffmpeg run.
+  const queue = [...cards];
+  const worker = async () => {
+    for (let c = queue.shift(); c; c = queue.shift()) {
+      try {
+        c.img.src = await menuPreview(c.t.id).promise;
+      } catch (e) {
+        c.card.title = 'Vorschau nicht möglich: ' + e;
+      }
+      c.card.classList.remove('loading');
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+// ----------------------------------------------------------- menu editor
+
+const editor = { page: 0, timer: null };
+
+const menuTitles = () => state.dvd.items.filter(t => t.status === 'ok');
+const menuPages = () => Math.max(1, Math.ceil(menuTitles().length / 8));
+
+function openEditor() {
+  if (state.job) return;
+  if (!state.dvd.menu.on) setMenu({ on: true });
+  editor.page = 0;
+  const sel = $('ed-theme');
+  sel.replaceChildren(...state.menuThemes.map(t => {
+    const o = el('option', null, t.name);
+    o.value = t.id;
+    return o;
+  }));
+  $('ed-title').value = state.dvd.title;
+  renderEditorNames();
+  renderEditor();
+  $('editor').showModal();
+  $('ed-theme').focus();
+}
+
+function renderEditorNames() {
+  const titles = menuTitles();
+  const list = $('ed-names');
+  if (!titles.length) {
+    list.replaceChildren(el('li', 'label hint', 'Noch keine Videos in der Liste.'));
+    return;
+  }
+  list.replaceChildren(...titles.map((t, i) => {
+    const li = el('li');
+    const input = el('input', 'input');
+    input.value = t.label || '';
+    input.placeholder = defaultMenuName(t);
+    input.maxLength = 60;
+    input.setAttribute('aria-label', `Name von Titel ${i + 1}`);
+    input.addEventListener('input', () => {
+      setLabel(t, input.value);
+      editor.page = Math.floor(i / 8);
+      scheduleEditorPreview();
+    });
+    li.append(el('span', 'no', String(i + 1).padStart(2, '0')), input);
+    return li;
+  }));
+}
+
+function renderEditor() {
+  const m = state.dvd.menu;
+  const t = state.menuThemes.find(x => x.id === m.theme);
+  $('ed-theme').value = m.theme;
+  $('ed-theme-desc').textContent = t ? t.description : '';
+  $('ed-bg-name').textContent = m.bg ? m.bg.split(/[\\/]/).pop() : 'vom Design';
+  $('ed-bg-name').title = m.bg || '';
+  $('ed-bg').textContent = m.bg ? 'Entfernen' : 'Foto …';
+  const pages = menuPages();
+  editor.page = Math.min(editor.page, pages - 1);
+  $('ed-pager').hidden = pages < 2;
+  $('ed-page').textContent = `Seite ${editor.page + 1} / ${pages}`;
+  $('ed-prev').disabled = editor.page === 0;
+  $('ed-next').disabled = editor.page >= pages - 1;
+  scheduleEditorPreview(0);
+}
+
+function scheduleEditorPreview(delay = 300) {
+  clearTimeout(editor.timer);
+  $('ed-page').textContent = `Seite ${editor.page + 1} / ${menuPages()}`;
+  editor.timer = setTimeout(async () => {
+    const page = editor.page;
+    const { key, promise } = menuPreview(state.dvd.menu.theme, page);
+    $('ed-shot').classList.add('loading');
+    try {
+      const url = await promise;
+      if (key === JSON.stringify(menuArgs(state.dvd.menu.theme, editor.page))) $('ed-img').src = url;
+    } catch (e) {
+      console.error('menu_preview', e);
+      $('ed-shot').title = 'Vorschau nicht möglich: ' + e;
+    } finally {
+      $('ed-shot').classList.remove('loading');
+    }
+  }, delay);
+}
+
+function closeEditor() {
+  $('editor').close();
+  renderList();
+}
+
+$('menu-mode').addEventListener('change', () => setMenu({ on: $('menu-mode').value === 'on' }));
+$('menu-pick').addEventListener('click', openEditor);
+$('menu-thumb').addEventListener('click', openEditor);
+$('menu-edit').addEventListener('click', openEditor);
+$('gallery-close').addEventListener('click', () => $('gallery').close());
+$('ed-gallery').addEventListener('click', openGallery);
+$('ed-theme').addEventListener('change', () => setMenu({ theme: $('ed-theme').value }));
+$('ed-title').addEventListener('input', () => {
+  state.dvd.title = $('ed-title').value;
+  if (state.tab === 'dvd') $('title').value = state.dvd.title;
+  touched();
+  updateSummary();
+  scheduleEditorPreview();
+});
+$('ed-bg').addEventListener('click', async () => {
+  if (state.dvd.menu.bg) return setMenu({ bg: null });
+  const picked = await invoke('pick_files', { folders: false, extensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp'] });
+  if (picked && picked.length) setMenu({ bg: picked[0] });
+});
+$('ed-prev').addEventListener('click', () => { editor.page = Math.max(0, editor.page - 1); renderEditor(); });
+$('ed-next').addEventListener('click', () => { editor.page += 1; renderEditor(); });
+$('ed-close').addEventListener('click', closeEditor);
+$('editor').addEventListener('close', () => { renderList(); });
+$('ed-off').addEventListener('click', () => { setMenu({ on: false }); closeEditor(); });
+invoke('menu_themes')
+  .then(list => { state.menuThemes = list; renderMenu(); updateSummary(); })
+  .catch(e => console.error('menu_themes', e));
 
 // --------------------------------------------------------------- settings
 

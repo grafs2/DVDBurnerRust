@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use burner_core::burn::{
     default_burner, select_drive, BurnOptions, BurnProgress, DriveInfo, ProgressFn,
 };
-use burner_core::job::{AspectRatio, DiscJob, DiscKind, MediaSize};
+use burner_core::job::{AspectRatio, DiscJob, DiscKind, DvdMenu, MediaSize};
 use burner_core::pipeline::{self, Event, Planner};
 use burner_core::probe::{self, VideoInfo};
 use burner_core::runner::Runner;
@@ -38,6 +38,18 @@ pub struct JobRequest {
     /// Chapter interval in minutes, 0 = none (DVD only).
     #[serde(default)]
     pub chapters: u32,
+    /// DVD with simple menu instead of autoplay.
+    #[serde(default)]
+    pub menu: bool,
+    /// Menu background image (optional).
+    #[serde(default)]
+    pub menu_bg: Option<String>,
+    /// Button texts per title (empty entries = file name).
+    #[serde(default)]
+    pub names: Vec<String>,
+    /// Menu design id.
+    #[serde(default)]
+    pub menu_theme: String,
     /// Where to keep the ISO. `None` = temporary (burn only).
     pub iso_path: Option<String>,
     pub burn: Option<BurnRequest>,
@@ -231,6 +243,11 @@ fn run_in(
                 title: req.title.clone(),
                 aspect,
                 chapter_minutes: req.chapters,
+                menu: req.menu.then(|| DvdMenu {
+                    background: req.menu_bg.as_ref().map(PathBuf::from),
+                    names: req.names.clone(),
+                    theme: req.menu_theme.clone(),
+                }),
             }
         }
     };
@@ -265,6 +282,24 @@ fn run_in(
                     .map(|f| f.to_string_lossy().into_owned())
                     .unwrap_or_default()
             ),
+            None if cmd.description.contains("DVD menu") => {
+                let page: String = cmd
+                    .description
+                    .split("page ")
+                    .nth(1)
+                    .unwrap_or("")
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                let what = if cmd.description.starts_with("Render") {
+                    "zeichnen"
+                } else if cmd.description.starts_with("Draw") {
+                    "Tasten markieren"
+                } else {
+                    "Tasten einfügen"
+                };
+                format!("Menü Seite {page} {what}")
+            }
             None if cmd.description.contains("DVD-Video") => "DVD-Struktur erstellen".into(),
             None if cmd.description.contains("Blu-ray") => {
                 "Blu-ray-Struktur + Image (tsMuxeR)".into()

@@ -58,20 +58,27 @@ impl Runner {
         }
         self.check_cancel()?;
         let mut cmd = command(step);
-        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        if let Some(input) = &step.stdin_file {
+            cmd.stdin(std::fs::File::open(input)?);
+        }
+        let stdout_target = match &step.stdout_file {
+            Some(out) => Stdio::from(std::fs::File::create(out)?),
+            None => Stdio::piped(),
+        };
+        let mut child = cmd.stdout(stdout_target).stderr(Stdio::piped()).spawn()?;
 
         // stderr is drained on its own thread so neither pipe can block.
         let stderr = child.stderr.take().expect("piped stderr");
         let err_thread = std::thread::spawn(move || tail_of(stderr));
 
-        let stdout = child.stdout.take().expect("piped stdout");
+        let stdout = child.stdout.take();
         let child = Arc::new(Mutex::new(child));
         let watcher = self
             .cancel
             .clone()
             .map(|flag| spawn_killer(flag, Arc::clone(&child)));
         let mut out_tail = VecDeque::new();
-        for line in lossy_lines(stdout) {
+        for line in stdout.into_iter().flat_map(lossy_lines) {
             let line = line?;
             if let Some(total) = step.progress_duration_s {
                 if let Some(f) = parse_ffmpeg_progress(&line, total) {

@@ -58,12 +58,14 @@ impl AspectRatio {
 pub enum DiscKind {
     /// Plain data disc (ISO 9660 + Joliet / UDF).
     Data { label: String },
-    /// DVD-Video (PAL) for TV players, no menu, autoplay.
+    /// DVD-Video (PAL) for TV players: autoplay, or a simple menu.
     DvdVideo {
         title: String,
         aspect: AspectRatio,
         /// Chapter interval in minutes (0 = no chapters).
         chapter_minutes: u32,
+        /// `None`: no menu, the disc starts playing all titles.
+        menu: Option<DvdMenu>,
     },
     /// Blu-ray (BDMV) for standalone BD players, no menu, autoplay.
     BluRay {
@@ -71,6 +73,17 @@ pub enum DiscKind {
         /// Chapter interval in minutes (0 = chapters only at title starts).
         chapter_minutes: u32,
     },
+}
+
+/// Simple DVD menu (see [`crate::menu`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DvdMenu {
+    /// Background image (any format ffmpeg reads); `None` = built-in gradient.
+    pub background: Option<PathBuf>,
+    /// Button texts per title; missing entries use the file name.
+    pub names: Vec<String>,
+    /// Design id (see [`crate::menu_theme::THEMES`]); unknown = classic.
+    pub theme: String,
 }
 
 /// A complete burn job: what to make, from which inputs, where to.

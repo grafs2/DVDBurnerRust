@@ -37,6 +37,11 @@ Bezug unter Windows (ohne Adminrechte):
 - dvdauthor ohne Menü braucht `VIDEO_FORMAT=PAL` (setzt die Pipeline selbst).
 - tsMuxeR 2.7.0: `tsMuxer-2.7.0-win64.zip` von github.com/justdan96/tsMuxer/releases
   (SHA256 `e3cf117d…a301c`), einzelne `tsMuxeR.exe` direkt nach `tools/`.
+- spumux (Menü-Tasten) kommt mit dvdauthor aus `tools/dvdstyler/`.
+- Menü-Schriften: 11 Google Fonts (OFL bzw. Apache 2.0) als `.ttf` + Lizenztext in
+  `tools/fonts/` (Press Start 2P, VT323, Monoton, Audiowide, Bungee, Russo One, Bangers,
+  Share Tech Mono, Righteous, Yellowtail, Permanent Marker) – Quelle github.com/google/fonts.
+  Fallback: System-Schrift (segoeuib/arialbd). Für den Store in THIRD_PARTY_NOTICES aufnehmen.
 
 ## Repository-Struktur
 
@@ -72,6 +77,9 @@ cargo run -p burner-cli -- erase  --drive D:            # CD-RW / DVD-RW
 cargo run -p burner-cli -- dvd    --title Ferien  --out ferien.iso --dry-run video1.mp4 video2.mov
 cargo run -p burner-cli -- bluray --title Ferien  --out ferien_bd.iso --dry-run video.mp4
 cargo run -p burner-cli -- bluray --title Ferien --media bd25 --chapters 5 -o f.iso --burn E: a.mp4 b.mov
+cargo run -p burner-cli -- dvd --title Ferien --menu-theme vhs [--menu-bg foto.jpg] -o f.iso a.mp4 b.mp4   # mit Menü
+cargo run -p burner-cli -- menu-preview --list                      # Designs auflisten
+cargo run -p burner-cli -- menu-preview --title Ferien -o out a.mp4  # menu_<id>.png je Design
 ```
 
 `--dry-run` gibt nur die geplanten externen Befehle aus – ideal zum Testen ohne
@@ -155,7 +163,15 @@ mitdenken:
    Hinweise: Frontend wird beim Kompilieren eingebettet → nach UI-Änderungen neu bauen.
    GUI-Test ohne Klicken: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`
    setzen, dann per CDP (`/json` → WebSocket) `runJob(jobRequest({...}))` auswerten.
-7. ⬜ Video-DVD mit einfachem Menü (dvdauthor + Hintergrundbild + Buttons)
+7. 🟡 Video-DVD mit Menü: `menu.rs` (Layout, 8 Titel/Seite + «Alle abspielen», Blättern,
+   ffmpeg-Standbild 4:3 → spumux-Tasten → dvdauthor VMGM, Rücksprung auf zuletzt gewählten
+   Titel via g1, «Alle abspielen» via g0) und `menu_theme.rs` (11 Designs: classic + 10
+   Retro-80er/90er wie outrun, vhs, arcade, memphis, videotext …). Optional eigenes Foto als
+   Hintergrund. GUI: «Start: Sofort abspielen / Mit Menü» im Disc-Panel, Knopf «Menü …» in
+   der Listen-Leiste öffnet den Menü-Editor (grosse Vorschau mit Seiten, Überschrift, Design,
+   Foto, Titelnamen), Design-Galerie; Titel umbenennen auch direkt in der Liste (✎,
+   Doppelklick, F2) → `JobRequest.names`; «Prüfen» ist jetzt im Brenn-Bestätigungsdialog. ISO mit Menü per CLI
+   und GUI erzeugt und Menübild geprüft; **Navigation im Player/VLC noch nicht getestet**.
 8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig
 9. ⬜ Paketierung für den Microsoft Store: LGPL-ffmpeg-Build, Tools als Sidecar,
    THIRD_PARTY_NOTICES, Fonts lokal, Installer (MSIX/MSI), Signierung, Store-Eintrag

@@ -8,8 +8,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,8 +18,9 @@ use base64::Engine as _;
 use burner_core::burn::{default_burner, DriveInfo, MediaInfo};
 use burner_core::job::AspectRatio;
 use burner_core::probe::{self, VideoInfo};
+use burner_core::runner::Runner;
 use burner_core::tools::{Tool, Toolbox};
-use burner_core::{bluray, capacity, inputs};
+use burner_core::{bluray, capacity, inputs, menu, menu_theme};
 use serde::Serialize;
 
 mod job;
@@ -308,6 +309,96 @@ async fn thumbnail(path: String, state: tauri::State<'_, AppState>) -> Result<St
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ThemeDto {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+}
+
+/// Available DVD menu designs.
+#[tauri::command]
+fn menu_themes() -> Vec<ThemeDto> {
+    menu_theme::THEMES
+        .iter()
+        .map(|t| ThemeDto {
+            id: t.id,
+            name: t.name,
+            description: t.description,
+        })
+        .collect()
+}
+
+/// Preview (JPEG data URL, 768×576) of a menu page in a design, with the
+/// current titles. Durations come from the analysis cache.
+#[tauri::command]
+async fn menu_preview(
+    theme: String,
+    title: String,
+    paths: Vec<String>,
+    names: Option<Vec<String>>,
+    background: Option<String>,
+    page: Option<usize>,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let cache = state.videos.lock().unwrap().clone();
+    let durations: Vec<f64> = paths
+        .iter()
+        .map(|p| cache.get(&PathBuf::from(p)).map_or(0.0, |v| v.duration_s))
+        .collect();
+    // Custom names win; otherwise the file name, like the real menu.
+    let custom = names.unwrap_or_default();
+    let names: Vec<String> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match custom.get(i).map(|s| s.trim()) {
+            Some(n) if !n.is_empty() => n.to_string(),
+            _ => Path::new(p)
+                .file_stem()
+                .map(|s| s.to_string_lossy().replace('_', " "))
+                .unwrap_or_default(),
+        })
+        .collect();
+    let jpeg = blocking(move || -> burner_core::Result<Vec<u8>> {
+        let tb = Toolbox::new(tools_dir());
+        let ffmpeg = tb.resolve(Tool::Ffmpeg, false)?;
+        let fonts = menu::find_fonts(tb.local_dir.as_deref())
+            .ok_or(burner_core::Error::ToolMissing("Schriftart (TTF)"))?;
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir()
+            .join("DVDBurner")
+            .join(format!("preview-{}-{n}", std::process::id()));
+        let (files, cmd) = menu::plan_preview(
+            &ffmpeg,
+            menu_theme::theme(&theme),
+            &fonts,
+            if title.trim().is_empty() {
+                "DVD"
+            } else {
+                title.trim()
+            },
+            &names,
+            &durations,
+            background.as_deref().map(Path::new),
+            page.unwrap_or(0),
+            &dir,
+            None,
+        );
+        std::fs::create_dir_all(&dir)?;
+        let result = files
+            .iter()
+            .try_for_each(|(p, c)| std::fs::write(p, c))
+            .map_err(burner_core::Error::from)
+            .and_then(|()| Runner::new(false).capture_bytes(&cmd));
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    })
+    .await?;
+    Ok(format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg)))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct DvdSummaryDto {
     titles: usize,
     total_s: f64,
@@ -533,6 +624,8 @@ fn main() {
             expand_inputs,
             analyze_video,
             thumbnail,
+            menu_themes,
+            menu_preview,
             dvd_summary,
             bluray_summary,
             inspect_entry,

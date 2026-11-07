@@ -9,17 +9,20 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use burner_core::burn::{default_burner, DriveInfo, MediaInfo};
-use burner_core::job::{AspectRatio, MediaSize};
+use burner_core::job::AspectRatio;
 use burner_core::probe::{self, VideoInfo};
 use burner_core::tools::{Tool, Toolbox};
 use burner_core::{capacity, inputs};
 use serde::Serialize;
+
+mod job;
 use tauri_plugin_dialog::DialogExt;
 
 /// Drive as sent to the frontend.
@@ -42,6 +45,8 @@ struct MediaDto {
     /// Can be burned right now (blank, appendable or overwritable, not protected).
     writable: bool,
     rewritable: bool,
+    /// Can be overwritten in place (DVD+RW, BD-RE, DVD-RW restricted overwrite).
+    overwritable: bool,
     total_bytes: u64,
     free_bytes: u64,
 }
@@ -56,6 +61,7 @@ impl From<&MediaInfo> for MediaDto {
                 && !m.write_protected
                 && (m.blank || m.appendable || m.overwritable),
             rewritable: m.rewritable,
+            overwritable: m.overwritable,
             total_bytes: m.total_bytes,
             free_bytes: m.free_bytes,
         }
@@ -144,6 +150,8 @@ fn doctor() -> Vec<ToolDto> {
 #[derive(Default)]
 struct AppState {
     videos: Arc<Mutex<HashMap<PathBuf, VideoInfo>>>,
+    /// Cancel flag of the running job (`None` = idle).
+    job: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -312,13 +320,6 @@ struct DvdSummaryDto {
     capacity_bytes: u64,
 }
 
-fn parse_media(media: &str) -> MediaSize {
-    match media {
-        "dvd9" => MediaSize::Dvd9,
-        _ => MediaSize::Dvd5,
-    }
-}
-
 /// Live capacity / quality for the video DVD tab.
 #[tauri::command]
 fn dvd_summary(
@@ -334,7 +335,7 @@ fn dvd_summary(
             .filter_map(|p| cache.get(&PathBuf::from(p)).cloned())
             .collect()
     };
-    let media = parse_media(&media);
+    let media = job::parse_media(&media);
     let aspect = match aspect.as_str() {
         "16:9" => AspectRatio::SixteenNine,
         "4:3" => AspectRatio::FourThree,
@@ -354,6 +355,134 @@ fn dvd_summary(
     }
 }
 
+// -------------------------------------------------------------- data disc
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryDto {
+    path: String,
+    name: String,
+    is_dir: bool,
+    bytes: u64,
+    files: u64,
+    dirs: u64,
+}
+
+/// Size of a file or folder for the data disc tab.
+#[tauri::command]
+async fn inspect_entry(path: String) -> Result<EntryDto, String> {
+    let p = PathBuf::from(&path);
+    let size = blocking({
+        let p = p.clone();
+        move || inputs::tree_size(&p)
+    })
+    .await?;
+    Ok(EntryDto {
+        name: p
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone()),
+        is_dir: p.is_dir(),
+        path,
+        bytes: size.bytes,
+        files: size.files,
+        dirs: size.dirs,
+    })
+}
+
+/// Native file dialog for files to put on a data disc.
+#[tauri::command]
+async fn pick_files(app: tauri::AppHandle, folders: bool) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let d = app.dialog().file();
+        let picked = if folders {
+            d.set_title("Ordner auswählen").blocking_pick_folders()
+        } else {
+            d.set_title("Dateien auswählen").blocking_pick_files()
+        };
+        picked
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.into_path().ok())
+            .map(|p| p.display().to_string())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+// -------------------------------------------------------------------- jobs
+
+/// "Save as" dialog for the ISO image.
+#[tauri::command]
+async fn pick_iso_path(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("ISO-Image speichern")
+            .set_file_name(format!("{name}.iso"))
+            .add_filter("ISO-Image", &["iso"])
+            .blocking_save_file()
+            .and_then(|f| f.into_path().ok())
+            .map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Run a disc job. Progress arrives as `job-event` events.
+#[tauri::command]
+async fn start_job(
+    app: tauri::AppHandle,
+    req: job::JobRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<job::JobDone, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = state.job.lock().unwrap();
+        if running.is_some() {
+            return Err("Es läuft bereits ein Auftrag.".into());
+        }
+        *running = Some(Arc::clone(&cancel));
+    }
+    let videos: Vec<VideoInfo> = state.videos.lock().unwrap().values().cloned().collect();
+    let slot = Arc::clone(&state.job);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        job::run(app, req, &Toolbox::new(tools_dir()), &videos, cancel)
+    })
+    .await;
+    *slot.lock().unwrap() = None;
+    result
+        .map_err(|e| e.to_string())?
+        .map_err(|e| job::error_text(&e))
+}
+
+/// Request cancellation of the running job (not possible while burning).
+#[tauri::command]
+fn cancel_job(state: tauri::State<'_, AppState>) {
+    if let Some(flag) = state.job.lock().unwrap().as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Show a file in Explorer.
+#[tauri::command]
+fn reveal(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("not supported on this platform".into())
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -366,7 +495,13 @@ fn main() {
             expand_inputs,
             analyze_video,
             thumbnail,
-            dvd_summary
+            dvd_summary,
+            inspect_entry,
+            pick_files,
+            pick_iso_path,
+            start_job,
+            cancel_job,
+            reveal
         ])
         .run(tauri::generate_context!())
         .expect("error while running DVDBurner");

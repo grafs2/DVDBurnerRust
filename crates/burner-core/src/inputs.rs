@@ -107,6 +107,42 @@ pub fn expand_dropped(paths: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// Size of a file or folder tree as it will land on a data disc.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeSize {
+    pub bytes: u64,
+    pub files: u64,
+    pub dirs: u64,
+}
+
+/// Recursively sums up `path` (symlinks are not followed).
+pub fn tree_size(path: &Path) -> Result<TreeSize> {
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|_| Error::InputMissing(path.to_path_buf()))?;
+    let mut size = TreeSize::default();
+    if meta.is_file() {
+        size.bytes = meta.len();
+        size.files = 1;
+        return Ok(size);
+    }
+    if meta.is_dir() {
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            size.dirs += 1;
+            for entry in std::fs::read_dir(&dir)?.flatten() {
+                let Ok(m) = entry.metadata() else { continue };
+                if m.is_dir() && !m.file_type().is_symlink() {
+                    stack.push(entry.path());
+                } else if m.is_file() {
+                    size.bytes += m.len();
+                    size.files += 1;
+                }
+            }
+        }
+    }
+    Ok(size)
+}
+
 /// Modification time of a file (`None` if unavailable).
 pub fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
@@ -160,6 +196,27 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_size_counts_nested_files() {
+        let dir = std::env::temp_dir().join(format!("burner-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::write(dir.join("x.txt"), b"12345").unwrap();
+        std::fs::write(dir.join("a/b/y.bin"), [0u8; 100]).unwrap();
+        let s = tree_size(&dir).unwrap();
+        assert_eq!(
+            s,
+            TreeSize {
+                bytes: 105,
+                files: 2,
+                dirs: 3
+            }
+        );
+        assert_eq!(tree_size(&dir.join("x.txt")).unwrap().files, 1);
+        assert!(tree_size(&dir.join("fehlt")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn dropped_folder_yields_its_videos_in_natural_order() {

@@ -596,3 +596,35 @@ button.chip { background: none; cursor: pointer; }
 }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--neon-cyan); border-width: 2px; }
 ::-webkit-scrollbar-button { display: none; height: 0; }
+
+/* ==========================================================================
+   Modal dialog
+   ========================================================================== */
+
+dialog.modal {
+  width: min(520px, calc(100vw - 32px));
+  color: var(--text);
+  padding: 26px 28px 22px;
+  border: 1px solid var(--panel-border);
+  background: var(--night-900);
+  box-shadow: 0 0 0 1px rgba(255, 46, 151, 0.35), 0 0 40px rgba(255, 46, 151, 0.35), 0 30px 80px rgba(0, 0, 0, 0.7);
+}
+dialog.modal::backdrop { background: rgba(7, 2, 15, 0.7); backdrop-filter: blur(3px); }
+dialog.modal h2 { margin: 0 0 14px; }
+dialog.modal dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0 0 14px; }
+dialog.modal dt { color: var(--text-dim); }
+dialog.modal dd { margin: 0; color: var(--text-hi); }
+dialog.modal .warn { color: var(--warn-amber); margin: 10px 0 0; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 22px; }
+
+/* Data disc entries */
+.track.static { cursor: default; }
+.thumb.icon {
+  display: grid;
+  place-items: center;
+  background: rgba(0, 229, 255, 0.08);
+  color: var(--neon-cyan);
+  font-size: 26px;
+  text-shadow: var(--glow-text-cyan);
+}
+.app.busy .content .track, .app.busy .dropzone { pointer-events: none; opacity: 0.75; }

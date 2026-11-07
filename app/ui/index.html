@@ -44,6 +44,19 @@
     .content.has-tracks .dropzone { padding: 12px; }
     .content.has-tracks .dropzone span { display: none; }
     .btn-primary.big { padding: 16px 34px; font-size: 15px; }
+    .app[data-tab="dvd"] .data-only, .app[data-tab="data"] .dvd-only,
+    .app[data-tab="bluray"] .data-only { display: none !important; }
+    .check { display: flex; align-items: center; gap: 10px; font-size: 15px; cursor: pointer; }
+    .check input { width: 18px; height: 18px; accent-color: var(--neon-pink); }
+    .now .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .now { min-width: 0; }
+    .steps { max-height: 96px; overflow: hidden; }
+    .step .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    footer.done .progress .fill { background: linear-gradient(90deg, var(--ok-green), var(--neon-cyan)); box-shadow: var(--glow-cyan); }
+    footer.done .progress .fill::after, footer.failed .progress .fill::after { display: none; }
+    footer.failed .progress .fill { background: var(--sun-red); box-shadow: none; }
+    footer.failed #pct { color: var(--sun-red) !important; }
+    .linkbtn { background: none; border: none; padding: 0; color: var(--neon-cyan); cursor: pointer; font: inherit; text-decoration: underline; }
     @media (max-width: 900px) {
       body { overflow: auto; }
       .app { height: auto; }
@@ -60,7 +73,7 @@
     <div class="scanlines"></div>
   </div>
 
-  <div class="app">
+  <div class="app" data-tab="dvd">
     <header>
       <div class="brand">
         <h1 class="logo">DVDBURNER</h1>
@@ -85,16 +98,18 @@
             <button class="tab" role="tab" aria-selected="false" data-tab="bluray">Blu-ray</button>
           </div>
           <div class="sortbar">
-            <span class="label" id="listinfo">Autoplay · ohne Menü</span>
-            <button class="btn small" id="sort-name" type="button" title="Nach Dateiname sortieren (Tag 2 vor Tag 10)">A–Z</button>
-            <button class="btn small" id="sort-date" type="button" title="Nach Aufnahmedatum sortieren">Datum</button>
-            <button class="btn small" id="clear" type="button" title="Alle Titel entfernen">Leeren</button>
+            <span class="label" id="listinfo"></span>
+            <button class="btn small dvd-only" id="sort-name" type="button" title="Nach Dateiname sortieren (Tag 2 vor Tag 10)">A–Z</button>
+            <button class="btn small dvd-only" id="sort-date" type="button" title="Nach Aufnahmedatum sortieren">Datum</button>
+            <button class="btn small data-only" id="add-files" type="button">+ Dateien</button>
+            <button class="btn small data-only" id="add-folder" type="button">+ Ordner</button>
+            <button class="btn small" id="clear" type="button" title="Alle Einträge entfernen">Leeren</button>
           </div>
         </div>
 
         <div class="dropzone" id="drop" role="button" tabindex="0">
-          <strong>VIDEOS HIERHER ZIEHEN</strong>
-          <span>oder klicken zum Auswählen – MP4, MOV, MKV, AVI … auch ganze Ordner</span>
+          <strong id="drop-title">VIDEOS HIERHER ZIEHEN</strong>
+          <span id="drop-hint">oder klicken zum Auswählen – MP4, MOV, MKV, AVI … auch ganze Ordner</span>
         </div>
 
         <ol class="tracks scroll" id="tracks" aria-label="Titel – ziehen zum Umsortieren, Alt+Pfeil verschiebt, Entf entfernt"></ol>
@@ -105,18 +120,15 @@
         <section class="panel settings">
           <h2>Disc</h2>
           <label class="field">
-            <span class="label">Titel</span>
+            <span class="label" id="title-label">Titel</span>
             <input class="input" id="title" value="" placeholder="z. B. Ferien 2025" maxlength="32" />
           </label>
           <div class="row2">
             <label class="field">
               <span class="label">Medium</span>
-              <select class="select" id="mediasize">
-                <option value="dvd5">DVD-5 · 4.7 GB</option>
-                <option value="dvd9">DVD-9 · 8.5 GB</option>
-              </select>
+              <select class="select" id="mediasize"></select>
             </label>
-            <label class="field">
+            <label class="field dvd-only">
               <span class="label">Format</span>
               <select class="select" id="aspect">
                 <option value="auto">Auto</option>
@@ -125,13 +137,17 @@
               </select>
             </label>
           </div>
-          <label class="field">
+          <label class="field dvd-only">
             <span class="label">Kapitel</span>
             <select class="select" id="chapters">
               <option value="5">alle 5 Minuten</option>
               <option value="10">alle 10 Minuten</option>
               <option value="0">keine</option>
             </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="verify" />
+            <span>Nach dem Brennen prüfen <span class="label">(dauert länger)</span></span>
           </label>
         </section>
 
@@ -146,13 +162,13 @@
           </div>
           <div class="cap-foot">
             <span class="mono" id="kbps">– kbit/s</span>
-            <span>Qualität: <span id="quality">–</span></span>
+            <span id="quality-wrap">Qualität: <span id="quality">–</span></span>
           </div>
         </section>
       </aside>
     </main>
 
-    <footer class="panel edge">
+    <footer class="panel edge" id="footer">
       <div class="now">
         <span class="label" id="runlabel">Bereit</span>
         <span class="title" id="runtitle">Videos hinzufügen, um zu beginnen</span>
@@ -163,11 +179,20 @@
       </div>
       <ol class="steps" id="steps"></ol>
       <div class="actions">
-        <button class="btn" id="btn-iso" disabled title="Kommt in Stufe 3">Nur ISO</button>
-        <button class="btn btn-primary big" id="btn-burn" disabled title="Kommt in Stufe 3">Brennen</button>
+        <button class="btn" id="btn-iso" type="button">Nur ISO</button>
+        <button class="btn btn-primary big" id="btn-burn" type="button">Brennen</button>
       </div>
     </footer>
   </div>
+
+  <dialog class="modal panel edge" id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Jetzt brennen?</h2>
+    <div id="confirm-body"></div>
+    <div class="modal-actions">
+      <button class="btn" type="button" value="cancel" id="confirm-no">Abbrechen</button>
+      <button class="btn btn-primary" type="button" value="ok" id="confirm-yes">Brennen</button>
+    </div>
+  </dialog>
 
   <script src="app.js"></script>
 </body>

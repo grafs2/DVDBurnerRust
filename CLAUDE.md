@@ -132,10 +132,17 @@ mitdenken:
    ffmpeg/dvdauthor und Player-Test offen
 4. 🟡 Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen (DVD fertig, BD offen)
 5. ⬜ Blu-ray ohne Menü (tsMuxeR)
-6. 🟡 Tauri-GUI: Stufe 1 ✅ (Gerüst, echte Laufwerke/Medium, Tool-Status); Stufe 2 ✅ Video-DVD
-   (Drag & Drop/Dateidialog/Programmargumente, ffprobe-Analyse + Vorschaubild, Umsortieren per
-   Ziehen/Alt+Pfeil, A–Z/Datum, Live-Kapazität); offen Stufe 3: ISO/Brennen mit Fortschritt + Daten-Tab.
-   Hinweis: Frontend wird beim Kompilieren eingebettet → nach UI-Änderungen neu bauen
+6. 🟡 Tauri-GUI: Stufe 1–3 ✅ – echte Laufwerke/Medium, Tool-Status; Video-DVD (Drag & Drop,
+   ffprobe-Analyse + Vorschaubild, Umsortieren, Live-Kapazität); Daten-Tab (Dateien/Ordner,
+   Grösse); «Nur ISO» (Speichern-Dialog) und «Brennen» (Bestätigungsdialog) mit Schritt-
+   Fortschritt, Restzeit und Abbrechen (ausser während des Brennens). Jobs laufen in
+   `app/src-tauri/src/job.rs`, Arbeitsordner `%TEMP%\DVDBurner\job-*` wird immer entfernt.
+   ISO-Lauf + Abbrechen in der echten App getestet; **Brennen aus der GUI noch nicht auf
+   Rohling getestet**. Offen: Blu-ray-Tab, Löschen von RW-Medien in der GUI, Speicherplatz-
+   Check für den Arbeitsordner.
+   Hinweise: Frontend wird beim Kompilieren eingebettet → nach UI-Änderungen neu bauen.
+   GUI-Test ohne Klicken: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`
+   setzen, dann per CDP (`/json` → WebSocket) `runJob(jobRequest({...}))` auswerten.
 7. ⬜ Video-DVD mit einfachem Menü (dvdauthor + Hintergrundbild + Buttons)
 8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig
 9. ⬜ Paketierung für den Microsoft Store: LGPL-ffmpeg-Build, Tools als Sidecar,

@@ -239,6 +239,7 @@ pub fn execute(plan: &Plan, runner: &Runner, on_event: &mut dyn FnMut(Event<'_>)
     }
     let total = plan.step_count();
     for (i, cmd) in plan.commands.iter().enumerate() {
+        runner.check_cancel()?;
         on_event(Event::Step {
             index: i + 1,
             total,
@@ -250,6 +251,7 @@ pub fn execute(plan: &Plan, runner: &Runner, on_event: &mut dyn FnMut(Event<'_>)
         })?;
     }
     if let Some(spec) = &plan.image {
+        runner.check_cancel()?;
         let description = match spec.kind {
             ImageKind::Data => "Build data image (ISO 9660 + Joliet + UDF, IMAPI2FS)",
             ImageKind::DvdVideo => "Build DVD-Video image (ISO 9660 + UDF 1.02, IMAPI2FS)",

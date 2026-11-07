@@ -53,6 +53,9 @@ pub enum Error {
     #[error("{0}")]
     Platform(String),
 
+    #[error("abgebrochen")]
+    Cancelled,
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

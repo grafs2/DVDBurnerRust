@@ -1,6 +1,9 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::command::PlannedCommand;
 use crate::{Error, Result};
@@ -14,11 +17,37 @@ const TAIL_LINES: usize = 25;
 /// failure its last lines become part of the error.
 pub struct Runner {
     pub dry_run: bool,
+    /// Set to `true` (e.g. from a GUI "cancel" button) to stop the running
+    /// command; [`Runner::run`] then returns [`Error::Cancelled`].
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Runner {
     pub fn new(dry_run: bool) -> Self {
-        Self { dry_run }
+        Self {
+            dry_run,
+            cancel: None,
+        }
+    }
+
+    pub fn with_cancel(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(flag);
+        self
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
+    /// `Err(Cancelled)` if cancellation was requested.
+    pub fn check_cancel(&self) -> Result<()> {
+        if self.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     /// Run one command. `on_progress(fraction)` is called for commands that
@@ -27,21 +56,22 @@ impl Runner {
         if self.dry_run {
             return Ok(());
         }
-        let mut child = Command::new(&step.program)
-            .args(&step.args)
-            .envs(step.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        self.check_cancel()?;
+        let mut cmd = command(step);
+        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
 
         // stderr is drained on its own thread so neither pipe can block.
         let stderr = child.stderr.take().expect("piped stderr");
         let err_thread = std::thread::spawn(move || tail_of(stderr));
 
         let stdout = child.stdout.take().expect("piped stdout");
+        let child = Arc::new(Mutex::new(child));
+        let watcher = self
+            .cancel
+            .clone()
+            .map(|flag| spawn_killer(flag, Arc::clone(&child)));
         let mut out_tail = VecDeque::new();
-        for line in BufReader::new(stdout).lines() {
+        for line in lossy_lines(stdout) {
             let line = line?;
             if let Some(total) = step.progress_duration_s {
                 if let Some(f) = parse_ffmpeg_progress(&line, total) {
@@ -54,8 +84,12 @@ impl Runner {
             }
             push_tail(&mut out_tail, line);
         }
-        let status = child.wait()?;
+        let status = lock(&child).wait()?;
+        if let Some(w) = watcher {
+            let _ = w.join();
+        }
         let err_tail = err_thread.join().unwrap_or_default();
+        self.check_cancel()?;
 
         if !status.success() {
             let mut output: Vec<String> = out_tail.into_iter().collect();
@@ -81,18 +115,7 @@ impl Runner {
 
     /// Run a command and return its raw stdout (e.g. an image from ffmpeg).
     pub fn capture_bytes(&self, step: &PlannedCommand) -> Result<Vec<u8>> {
-        let mut cmd = Command::new(&step.program);
-        cmd.args(&step.args)
-            .envs(step.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null());
-        #[cfg(windows)]
-        {
-            // No console window flashing up when called from the GUI.
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let out = cmd.output()?;
+        let out = command(step).output()?;
         if !out.status.success() {
             return Err(Error::CommandFailed {
                 program: program_name(step),
@@ -121,6 +144,42 @@ pub fn parse_ffmpeg_progress(line: &str, total_s: f64) -> Option<f64> {
     }
 }
 
+fn command(step: &PlannedCommand) -> Command {
+    let mut cmd = Command::new(&step.program);
+    cmd.args(&step.args)
+        .envs(step.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        // No console window flashing up when called from the GUI.
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn lock(child: &Mutex<Child>) -> std::sync::MutexGuard<'_, Child> {
+    child.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Kills `child` as soon as `flag` is set; ends when the child has exited.
+fn spawn_killer(flag: Arc<AtomicBool>, child: Arc<Mutex<Child>>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || loop {
+        {
+            let mut c = lock(&child);
+            if !matches!(c.try_wait(), Ok(None)) {
+                return; // exited (or cannot be queried)
+            }
+            if flag.load(Ordering::Relaxed) {
+                let _ = c.kill();
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    })
+}
+
 fn program_name(step: &PlannedCommand) -> String {
     step.program
         .file_stem()
@@ -128,9 +187,28 @@ fn program_name(step: &PlannedCommand) -> String {
         .unwrap_or_else(|| step.program.display().to_string())
 }
 
+/// Lines of a tool's output. Tools may print in the console code page
+/// (e.g. CP850 on German Windows), so invalid UTF-8 is replaced, not fatal.
+fn lossy_lines(r: impl Read) -> impl Iterator<Item = std::io::Result<String>> {
+    let mut reader = BufReader::new(r);
+    std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => None,
+            Ok(_) => {
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                Some(Ok(String::from_utf8_lossy(&buf).into_owned()))
+            }
+            Err(e) => Some(Err(e)),
+        }
+    })
+}
+
 fn tail_of(r: impl Read) -> Vec<String> {
     let mut tail = VecDeque::new();
-    for line in BufReader::new(r).lines().map_while(std::result::Result::ok) {
+    for line in lossy_lines(r).map_while(std::result::Result::ok) {
         push_tail(&mut tail, line);
     }
     tail.into_iter().collect()
@@ -150,6 +228,31 @@ fn push_tail(tail: &mut VecDeque<String>, line: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_kills_running_command() {
+        let step = if cfg!(windows) {
+            PlannedCommand::new("wait", "ping").args(["-n", "30", "127.0.0.1"])
+        } else {
+            PlannedCommand::new("wait", "sleep").arg("30")
+        };
+        let flag = Arc::new(AtomicBool::new(false));
+        let runner = Runner::new(false).with_cancel(Arc::clone(&flag));
+        let f = Arc::clone(&flag);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            f.store(true, Ordering::Relaxed);
+        });
+        let start = std::time::Instant::now();
+        let r = runner.run(&step, &mut |_| {});
+        assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // A cancelled runner refuses to start further commands.
+        assert!(matches!(
+            runner.run(&step, &mut |_| {}),
+            Err(Error::Cancelled)
+        ));
+    }
 
     #[test]
     fn parses_ffmpeg_progress_lines() {

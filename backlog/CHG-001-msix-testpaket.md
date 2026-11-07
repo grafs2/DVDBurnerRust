@@ -1,6 +1,24 @@
 # CHG-001 – MSIX-Testpaket bauen und lokal testen
 
-**Status:** ⬜ offen
+**Status:** 🟡 signiertes Testpaket bereit, Test auf privatem PC offen
+
+## Stand (07.11.2026)
+- `packaging/msix/`: Manifest, Logos, `build-msix.ps1` → `target\msix\DVDBurner_0.1.0.0_x64.msix`
+  (Release-Exe + `tools\` mit ffmpeg/ffprobe, dvdauthor/spumux, tsMuxeR, Schriften)
+- `makeappx pack` ok (Windows SDK 10.0.26100 vorhanden)
+- **Unsigniert installieren geht nicht:** `Add-AppxPackage -AllowUnsigned` → 0x80073D2B
+  «ein unsigniertes Paket kann keine ausführbaren Aktivierungen enthalten». Unsigniert geht
+  nur für Pakete ohne eigene Exe.
+- Signiert braucht ein vertrautes Zertifikat (`LocalMachine\TrustedPeople` → Adminrechte)
+  oder den Entwicklermodus (`Add-AppxPackage -Register layout\AppxManifest.xml`, Adminrechte
+  zum Einschalten). Auf dem Firmen-PC ohne Admin beides nicht möglich.
+- Wege: (a) privater PC mit Adminrechten bzw. Entwicklermodus, (b) IT schaltet
+  Entwicklermodus ein, (c) Partner-Center-Konto + private Paket-Flight (Store signiert,
+  Installation über den Store ohne Admin) – siehe CHG-007
+- **Entscheid: (a) privater PC.** `build-msix.ps1` signiert jetzt mit einem Testzertifikat
+  (`packaging/msix/.cert/`, gitignored) und legt `target\msix\DVDBurner-Test\` an
+  (msix 128.8 MB inkl. ffmpeg, .cer, `install-test.ps1`, `LIES-MICH.txt` mit Checkliste).
+  Signatur geprüft (signtool: Kette ok, Root hier nicht vertraut → erwartet).
 
 ## Ziel
 Früh klären, ob die App als MSIX-Paket technisch funktioniert, bevor Aufwand in
@@ -12,10 +30,10 @@ ffmpeg-Build und Lizenzen fliesst. Grösstes Risiko des Store-Vorhabens.
   Hosting, Updates selbst lösen. Tauri baut MSI/NSIS direkt, MSIX nicht.
 
 ## Aufgaben
-- [ ] `AppxManifest.xml` mit Capability `runFullTrust` (Win32-App), Versionsformat `1.0.0.0`
-- [ ] Icons in allen Grössen (44, 150, 310 px usw.)
-- [ ] Paket bauen mit `makeappx` (oder MSIX Packaging Tool), Inhalt: `dvdburner.exe` + heutiger `tools\`-Ordner
-- [ ] Mit selbst signiertem Testzertifikat signieren und lokal installieren (ohne Store)
+- [x] `AppxManifest.xml` mit Capability `runFullTrust` (Win32-App), Versionsformat `1.0.0.0`
+- [x] Icons in allen Grössen (44, 150, 310 px usw.)
+- [x] Paket bauen mit `makeappx` (oder MSIX Packaging Tool), Inhalt: `dvdburner.exe` + heutiger `tools\`-Ordner
+- [~] Mit selbst signiertem Testzertifikat signieren (✓) und lokal installieren (privater PC) (ohne Store)
 - [ ] Testen im Container: Laufwerke erkennen, Medium lesen, ISO bauen (DVD, DVD mit Menü, Blu-ray, Daten)
 - [ ] Testen: Brennen/Löschen über IMAPI2 auf DVD-RW
 - [ ] Prüfen: Installationsordner schreibgeschützt → Arbeitsordner `%TEMP%\DVDBurner` funktioniert

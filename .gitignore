@@ -6,3 +6,4 @@
 *.m2ts
 Cargo.lock.bak
 .DS_Store
+/packaging/msix/.cert

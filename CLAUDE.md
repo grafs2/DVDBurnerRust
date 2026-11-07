@@ -68,7 +68,7 @@ cargo run -p burner-cli -- doctor
 start.bat                                                 # ohne Argumente: App (GUI) starten
 start.bat <args>                                          # = cargo run -q -p burner-cli -- <args>
 start-gui.bat                                             # = cargo run -q -p burner-gui (Tauri-Fenster)
-cargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
+powershell -ExecutionPolicy Bypass -File packaging\msixuild-msix.ps1   # signiertes Test-MSIX → target\msix\DVDBurner-Test\ncargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
 cargo run -p burner-cli -- drives
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  C:\Bilder\2025
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  --burn D: --verify C:\Bilder\2025

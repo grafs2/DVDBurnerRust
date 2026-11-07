@@ -7,7 +7,7 @@ Ziel der Changes 001–007: DVDBurner im **Microsoft Store** veröffentlichen
 
 | ID | Change | Status | Abhängig von |
 |---|---|---|---|
-| [CHG-001](CHG-001-msix-testpaket.md) | MSIX-Testpaket bauen und lokal testen (Brennen + Tools im Container) | ⬜ | – |
+| [CHG-001](CHG-001-msix-testpaket.md) | MSIX-Testpaket bauen und lokal testen (Brennen + Tools im Container) | 🟡 | – |
 | [CHG-002](CHG-002-lgpl-ffmpeg.md) | Eigener LGPL-Build von ffmpeg/ffprobe | ⬜ | – |
 | [CHG-003](CHG-003-h264-encoder-entscheid.md) | Entscheid H.264-Encoder für Blu-ray (x264/GPL vs. Alternativen) | ⬜ | – |
 | [CHG-004](CHG-004-tools-im-paket.md) | Alle Tools und Schriften ins Paket (Sidecar unter `tools\`) | ⬜ | 001, 002, 003 |

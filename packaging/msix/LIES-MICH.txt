@@ -1,0 +1,28 @@
+DVDBurner - Testpaket (MSIX)
+=============================
+
+Installieren
+  1. Diesen Ordner auf den Test-PC kopieren (USB-Stick, Netzlaufwerk ...).
+  2. Rechtsklick auf install-test.ps1 > "Mit PowerShell ausfuehren".
+  3. Die Admin-Abfrage bestaetigen (nur fuer das Testzertifikat, einmal pro PC).
+  4. DVDBurner im Startmenue starten.
+
+Neue Version
+  Ordner ersetzen und install-test.ps1 erneut ausfuehren (aktualisiert die App).
+
+Entfernen
+  PowerShell als Administrator in diesem Ordner:
+    powershell -ExecutionPolicy Bypass -File install-test.ps1 -Uninstall
+  (oder App normal deinstallieren; das Zertifikat bleibt dann eingetragen)
+
+Was testen (Checkliste CHG-001)
+  [ ] App startet ohne Konsolenfenster, Tool-Status zeigt "Tools OK"
+  [ ] Laufwerk und eingelegtes Medium werden erkannt
+  [ ] "Nur ISO": Daten, Video-DVD, Video-DVD mit Menue, Blu-ray
+  [ ] Brennen auf DVD-RW (mit "Pruefen"), Loeschen einer DVD-RW
+  [ ] Brenn-Musik laeuft beim Brennen
+  [ ] Bei Fehlern: Meldung abfotografieren / abschreiben
+
+Hinweis
+  Nur fuer private Tests. Das Paket enthaelt einen GPL-Build von ffmpeg und ist
+  mit einem selbst erstellten Testzertifikat signiert - nicht weitergeben.

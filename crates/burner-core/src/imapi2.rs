@@ -25,7 +25,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_BSTR};
 use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
 
 use crate::burn::{BurnOptions, Burner, DriveInfo, MediaInfo};
-use crate::image::{DataImageSpec, ImageSummary};
+use crate::image::{ImageKind, ImageSpec, ImageSummary};
 use crate::job::MediaSize;
 use crate::pipeline::volume_label;
 use crate::{Error, Result};
@@ -359,8 +359,11 @@ fn media_type_for(m: MediaSize) -> IMAPI_MEDIA_PHYSICAL_TYPE {
     }
 }
 
-pub(crate) fn build_data_image(
-    spec: &DataImageSpec<'_>,
+/// UDF 1.02 – the only revision DVD-Video players are required to read.
+const UDF_102: i32 = 0x0102;
+
+pub(crate) fn build_image(
+    spec: &ImageSpec,
     on_progress: &mut dyn FnMut(u64, u64),
 ) -> Result<ImageSummary> {
     let _com = Com::init()?;
@@ -368,15 +371,24 @@ pub(crate) fn build_data_image(
     let (stream, total, files, directories) = unsafe {
         // Sets UDF revision etc. for the medium (UDF 1.02 for DVD, 2.50 for BD).
         fsi.ChooseImageDefaultsForMediaType(media_type_for(spec.media))?;
-        fsi.SetFileSystemsToCreate(FsiFileSystems(
-            FsiFileSystemISO9660.0 | FsiFileSystemJoliet.0 | FsiFileSystemUDF.0,
-        ))?;
+        match spec.kind {
+            ImageKind::Data => fsi.SetFileSystemsToCreate(FsiFileSystems(
+                FsiFileSystemISO9660.0 | FsiFileSystemJoliet.0 | FsiFileSystemUDF.0,
+            ))?,
+            ImageKind::DvdVideo => {
+                // "UDF bridge": ISO 9660 for old drives, UDF 1.02 for players.
+                fsi.SetFileSystemsToCreate(FsiFileSystems(
+                    FsiFileSystemISO9660.0 | FsiFileSystemUDF.0,
+                ))?;
+                fsi.SetUDFRevision(UDF_102)?;
+            }
+        }
         fsi.SetFreeMediaBlocks((spec.media.capacity_bytes() / SECTOR) as i32)?;
-        fsi.SetVolumeName(&BSTR::from(volume_label(spec.label)))?;
+        fsi.SetVolumeName(&BSTR::from(volume_label(&spec.label)))?;
 
         let root = fsi.Root()?;
         let single_dir = spec.inputs.len() == 1 && spec.inputs[0].is_dir();
-        for input in spec.inputs {
+        for input in &spec.inputs {
             let abs = std::path::absolute(input)?;
             if abs.is_dir() {
                 root.AddTree(&bstr_os(abs.as_os_str()), vb(!single_dir))?;
@@ -399,7 +411,7 @@ pub(crate) fn build_data_image(
         )
     };
 
-    let file = std::fs::File::create(spec.out)?;
+    let file = std::fs::File::create(&spec.out)?;
     let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
     let mut buf = vec![0u8; 1 << 20];
     let mut written = 0u64;

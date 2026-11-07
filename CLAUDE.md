@@ -28,6 +28,14 @@ eine einfache Bedienung.
 Externe Tools werden über `burner_core::tools` gesucht (PATH oder `./tools/`).
 `burner doctor` zeigt, was fehlt.
 
+Bezug unter Windows (ohne Adminrechte):
+- ffmpeg/ffprobe: `winget install Gyan.FFmpeg.Essentials` (landet im PATH)
+- dvdauthor 0.7.2: aus dem DVDStyler-3.2.1-Installer (SourceForge, SHA256
+  `99b74055…0e713`) mit `innoextract -I app\bin` den `bin`-Ordner nach
+  `tools/dvdstyler/` entpacken (inkl. DLLs). Wird automatisch gefunden, ebenso
+  eine normale DVDStyler-Installation unter `Programme\DVDStyler\bin`.
+- dvdauthor ohne Menü braucht `VIDEO_FORMAT=PAL` (setzt die Pipeline selbst).
+
 ## Repository-Struktur
 
 ```
@@ -87,8 +95,11 @@ Rohlinge und ohne installierte Tools.
 2. 🟡 Daten-Disc: Image bauen + brennen (Windows: IMAPI2 in `imapi2.rs` – Laufwerke,
    ISO-Build, Brennen, Löschen implementiert; ISO-Build verifiziert, echter Brenntest
    auf Rohling und Brenn-Fortschritt offen; xorriso-Backend noch TODO)
-3. ⬜ Video-DVD ohne Menü (Autoplay, Titel hintereinander, Kapitel alle 5 min)
-4. ⬜ Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen
+3. 🟡 Video-DVD ohne Menü (Autoplay, Titel hintereinander, Kapitel alle 5 min) –
+   ffprobe-Analyse, Auto-Aspect, Letter-/Pillarbox, dvdauthor-XML, VIDEO_TS-Image
+   via IMAPI2FS (UDF 1.02) implementiert und unit-getestet; echter Lauf mit
+   ffmpeg/dvdauthor und Player-Test offen
+4. 🟡 Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen (DVD fertig, BD offen)
 5. ⬜ Blu-ray ohne Menü (tsMuxeR)
 6. ⬜ Tauri-GUI (Drag & Drop, Fortschritt, Laufwerkswahl)
 7. ⬜ Video-DVD mit einfachem Menü (dvdauthor + Hintergrundbild + Buttons)

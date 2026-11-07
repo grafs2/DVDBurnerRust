@@ -13,6 +13,7 @@ pub mod image;
 mod imapi2;
 pub mod job;
 pub mod pipeline;
+pub mod probe;
 pub mod runner;
 pub mod tools;
 

@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use burner_core::burn::{default_burner, select_drive, BurnOptions, DriveInfo};
+use burner_core::capacity;
 use burner_core::job::{AspectRatio, DiscJob, DiscKind, MediaSize};
-use burner_core::pipeline::Planner;
+use burner_core::pipeline::{self, Event, Plan, Planner};
+use burner_core::probe::{self, VideoInfo};
 use burner_core::runner::Runner;
 use burner_core::tools::{Tool, Toolbox};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -34,6 +36,8 @@ enum Cmd {
     Doctor,
     /// List optical drives and the inserted media.
     Drives,
+    /// Analyse video files (duration, resolution, aspect ratio).
+    Probe { inputs: Vec<PathBuf> },
     /// Create a data disc image (and optionally burn it).
     Data {
         #[arg(long, default_value = "DATA")]
@@ -42,11 +46,42 @@ enum Cmd {
         media: Media,
         #[arg(long, short)]
         out: PathBuf,
-        /// Burn the image afterwards to this drive (index, letter or id).
-        #[arg(long, value_name = "DRIVE")]
-        burn: Option<String>,
         #[command(flatten)]
-        burn_flags: BurnFlags,
+        burn: BurnArgs,
+        inputs: Vec<PathBuf>,
+    },
+    /// Create a DVD-Video image (PAL, no menu, autoplay) and optionally burn it.
+    Dvd {
+        #[arg(long, default_value = "DVD")]
+        title: String,
+        #[arg(long, value_enum, default_value_t = Media::Dvd5)]
+        media: Media,
+        /// Picture format of the disc; `auto` follows the videos.
+        #[arg(long, value_enum, default_value_t = Aspect::Auto)]
+        aspect: Aspect,
+        /// Chapter interval in minutes (0 = none).
+        #[arg(long, default_value_t = 5)]
+        chapters: u32,
+        /// Assumed total duration in seconds for dry runs without ffprobe.
+        #[arg(long)]
+        duration: Option<f64>,
+        /// Keep intermediate files (MPEG-2, VIDEO_TS) in the work directory.
+        #[arg(long)]
+        keep_work: bool,
+        #[arg(long, short)]
+        out: PathBuf,
+        #[command(flatten)]
+        burn: BurnArgs,
+        inputs: Vec<PathBuf>,
+    },
+    /// Create a Blu-ray image (no menu).
+    Bluray {
+        #[arg(long, default_value = "BLURAY")]
+        title: String,
+        #[arg(long, value_enum, default_value_t = Media::Bd25)]
+        media: Media,
+        #[arg(long, short)]
+        out: PathBuf,
         inputs: Vec<PathBuf>,
     },
     /// Burn an existing image file.
@@ -55,7 +90,7 @@ enum Cmd {
         #[arg(long, short)]
         drive: String,
         #[command(flatten)]
-        burn_flags: BurnFlags,
+        flags: BurnFlags,
         image: PathBuf,
     },
     /// Erase a rewritable medium (CD-RW, DVD-RW).
@@ -69,34 +104,15 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Create a DVD-Video image (PAL, no menu, autoplay).
-    Dvd {
-        #[arg(long, default_value = "DVD")]
-        title: String,
-        #[arg(long, value_enum, default_value_t = Media::Dvd5)]
-        media: Media,
-        #[arg(long, value_enum, default_value_t = Aspect::Wide)]
-        aspect: Aspect,
-        /// Chapter interval in minutes (0 = none).
-        #[arg(long, default_value_t = 5)]
-        chapters: u32,
-        /// Total duration in seconds (temporary until ffprobe analysis is implemented).
-        #[arg(long, default_value_t = 3600.0)]
-        duration: f64,
-        #[arg(long, short)]
-        out: PathBuf,
-        inputs: Vec<PathBuf>,
-    },
-    /// Create a Blu-ray image (no menu).
-    Bluray {
-        #[arg(long, default_value = "BLURAY")]
-        title: String,
-        #[arg(long, value_enum, default_value_t = Media::Bd25)]
-        media: Media,
-        #[arg(long, short)]
-        out: PathBuf,
-        inputs: Vec<PathBuf>,
-    },
+}
+
+#[derive(clap::Args)]
+struct BurnArgs {
+    /// Burn the image afterwards to this drive (index, letter or id).
+    #[arg(long = "burn", value_name = "DRIVE")]
+    drive: Option<String>,
+    #[command(flatten)]
+    flags: BurnFlags,
 }
 
 #[derive(clap::Args)]
@@ -132,6 +148,8 @@ impl From<Media> for MediaSize {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Aspect {
+    /// Follow the input videos (majority of playing time).
+    Auto,
     /// 4:3
     Standard,
     /// 16:9
@@ -140,41 +158,43 @@ enum Aspect {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let toolbox = Toolbox::new(Some(cli.tools_dir.clone()));
+    let tb = Toolbox::new(Some(cli.tools_dir.clone()));
+    let dry = cli.dry_run;
 
-    let (job, seconds) = match cli.cmd {
-        Cmd::Doctor => return doctor(&toolbox),
-        Cmd::Drives => return drives(),
+    match cli.cmd {
+        Cmd::Doctor => doctor(&tb),
+        Cmd::Drives => drives(),
+        Cmd::Probe { inputs } => {
+            let infos = inputs
+                .iter()
+                .map(|i| probe::analyze(&tb, i))
+                .collect::<burner_core::Result<Vec<_>>>()?;
+            print_videos(&infos);
+            Ok(())
+        }
         Cmd::Burn {
             drive,
-            burn_flags,
+            flags,
             image,
-        } => return burn(&drive, &image, &burn_flags, cli.dry_run),
-        Cmd::Erase { drive, full, yes } => return erase(&drive, full, yes, cli.dry_run),
+        } => burn(&drive, &image, &flags, dry),
+        Cmd::Erase { drive, full, yes } => erase(&drive, full, yes, dry),
         Cmd::Data {
             label,
             media,
             out,
-            burn: burn_to,
-            burn_flags,
+            burn: b,
             inputs,
         } => {
             let job = DiscJob {
                 kind: DiscKind::Data { label },
                 media: media.into(),
                 inputs,
-                work_dir: cli.work_dir.clone(),
+                work_dir: cli.work_dir,
                 image: out,
             };
-            if cfg!(windows) {
-                data_image_imapi(&job, cli.dry_run)?;
-            } else {
-                run_pipeline(&toolbox, &job, 0.0, cli.dry_run)?;
-            }
-            if let Some(d) = burn_to {
-                burn(&d, &job.image, &burn_flags, cli.dry_run)?;
-            }
-            return Ok(());
+            let plan = Planner::new(&tb, dry).plan(&job, &[])?;
+            run_plan(&plan, dry)?;
+            burn_after(&b, &job.image, dry)
         }
         Cmd::Dvd {
             title,
@@ -182,99 +202,162 @@ fn main() -> Result<()> {
             aspect,
             chapters,
             duration,
+            keep_work,
             out,
+            burn: b,
             inputs,
-        } => (
-            DiscJob {
+        } => {
+            let videos = analyze_all(&tb, &inputs, duration, dry)?;
+            print_videos(&videos);
+            let aspect = match aspect {
+                Aspect::Auto => probe::choose_aspect(&videos),
+                Aspect::Standard => AspectRatio::FourThree,
+                Aspect::Wide => AspectRatio::SixteenNine,
+            };
+            let job = DiscJob {
                 kind: DiscKind::DvdVideo {
                     title,
-                    aspect: match aspect {
-                        Aspect::Standard => AspectRatio::FourThree,
-                        Aspect::Wide => AspectRatio::SixteenNine,
-                    },
+                    aspect,
                     chapter_minutes: chapters,
                 },
                 media: media.into(),
                 inputs,
-                work_dir: cli.work_dir.clone(),
+                work_dir: cli.work_dir,
                 image: out,
-            },
-            duration,
-        ),
+            };
+            let plan = Planner::new(&tb, dry).plan(&job, &videos)?;
+            if let Some(kbps) = plan.video_kbps {
+                println!(
+                    "DVD: PAL 720×576, {} – Video {kbps} kbit/s, Qualität: {}\n",
+                    aspect.as_ffmpeg(),
+                    capacity::dvd_quality_hint(kbps)
+                );
+            }
+            run_plan(&plan, dry)?;
+            if !dry && !keep_work {
+                pipeline::remove_temp(&plan);
+            }
+            println!("Tipp: Image vor dem Brennen in VLC prüfen (Medien → Disc öffnen → ISO).");
+            burn_after(&b, &job.image, dry)
+        }
         Cmd::Bluray {
             title,
             media,
             out,
             inputs,
-        } => (
-            DiscJob {
+        } => {
+            let job = DiscJob {
                 kind: DiscKind::BluRay { title },
                 media: media.into(),
                 inputs,
-                work_dir: cli.work_dir.clone(),
+                work_dir: cli.work_dir,
                 image: out,
-            },
-            0.0,
-        ),
-    };
-
-    run_pipeline(&toolbox, &job, seconds, cli.dry_run)
+            };
+            let plan = Planner::new(&tb, dry).plan(&job, &[])?;
+            run_plan(&plan, dry)
+        }
+    }
 }
 
-fn run_pipeline(toolbox: &Toolbox, job: &DiscJob, seconds: f64, dry_run: bool) -> Result<()> {
-    if !dry_run {
-        std::fs::create_dir_all(&job.work_dir).context("creating work dir")?;
+/// Analyse every input. In dry-run mode missing files / ffprobe are replaced
+/// by assumptions so the plan can still be shown.
+fn analyze_all(
+    tb: &Toolbox,
+    inputs: &[PathBuf],
+    duration: Option<f64>,
+    dry: bool,
+) -> Result<Vec<VideoInfo>> {
+    if inputs.is_empty() {
+        return Err(burner_core::Error::NoInput.into());
     }
-    let steps = Planner::new(toolbox, dry_run).plan(job, seconds)?;
-    Runner::new(dry_run).run_all(&steps, |i, n, s| {
-        println!("[{i}/{n}] {}", s.description);
-        if dry_run {
-            println!("      {s}");
+    let assumed = duration.unwrap_or(3600.0) / inputs.len() as f64;
+    let can_probe = tb.find(Tool::Ffprobe).is_some();
+    let mut out = Vec::new();
+    for input in inputs {
+        if dry && (!can_probe || !input.is_file()) {
+            out.push(VideoInfo::assumed(input, assumed));
+            continue;
         }
-    })?;
-    println!("Image: {}", job.image.display());
-    Ok(())
+        out.push(probe::analyze(tb, input)?);
+    }
+    if dry && out.iter().any(|v| v.video_codec == "?") {
+        println!("(Dry-Run: nicht analysierbare Eingaben als 16:9 / {assumed:.0} s angenommen)\n");
+    }
+    Ok(out)
 }
 
-/// Data image via IMAPI2FS (Windows, no external tool needed).
-fn data_image_imapi(job: &DiscJob, dry_run: bool) -> Result<()> {
-    let DiscKind::Data { label } = &job.kind else {
-        unreachable!()
-    };
-    println!(
-        "[1/1] Build data image (ISO 9660 + Joliet + UDF, IMAPI2FS) → {}",
-        job.image.display()
-    );
-    if dry_run {
-        for i in &job.inputs {
-            println!("      + {}", i.display());
-        }
-        return Ok(());
+fn print_videos(videos: &[VideoInfo]) {
+    for v in videos {
+        println!(
+            "{:<40} {:>9}  {:>4}×{:<4}  {:>5.2}:1  {:>5.2} fps  {:<6} {}",
+            file_label(&v.path),
+            hms(v.duration_s),
+            v.width,
+            v.height,
+            v.dar,
+            v.fps,
+            v.video_codec,
+            if v.has_audio { "Ton" } else { "ohne Ton" }
+        );
     }
-    let spec = burner_core::image::DataImageSpec {
-        label,
-        inputs: &job.inputs,
-        media: job.media,
-        out: &job.image,
-    };
+    let total: f64 = videos.iter().map(|v| v.duration_s).sum();
+    println!("{:<40} {:>9}\n", "Total", hms(total));
+}
+
+fn run_plan(plan: &Plan, dry: bool) -> Result<()> {
     let mut last_pct = u64::MAX;
-    let summary = burner_core::image::build_data_image(&spec, &mut |done, total| {
-        let pct = (done * 100).checked_div(total).unwrap_or(100);
-        if pct != last_pct {
-            last_pct = pct;
-            print!("\r      {pct:3} %  ({} / {})", mb(done), mb(total));
-            let _ = std::io::stdout().flush();
+    pipeline::execute(plan, &Runner::new(dry), &mut |e| match e {
+        Event::Step {
+            index,
+            total,
+            description,
+            command,
+        } => {
+            println!("[{index}/{total}] {description}");
+            if dry {
+                match command {
+                    Some(c) => println!("      {c}"),
+                    None => {
+                        if let Some(img) = &plan.image {
+                            for i in &img.inputs {
+                                println!("      + {}", i.display());
+                            }
+                            println!("      → {}", img.out.display());
+                        }
+                    }
+                }
+            }
+        }
+        Event::ImageProgress { done, total } => {
+            let pct = (done * 100).checked_div(total).unwrap_or(100);
+            if pct != last_pct {
+                last_pct = pct;
+                print!("\r      {pct:3} %  ({} / {})", mb(done), mb(total));
+                let _ = std::io::stdout().flush();
+                if done == total {
+                    println!();
+                }
+            }
         }
     })?;
-    println!();
-    println!(
-        "Image: {}  ({}, {} Dateien, {} Ordner)",
-        job.image.display(),
-        mb(summary.bytes),
-        summary.files,
-        summary.directories
-    );
+    if dry {
+        for f in &plan.files {
+            println!("\n--- {} ---\n{}", f.path.display(), f.contents);
+        }
+    }
+    if let Some(img) = &plan.image {
+        if !dry {
+            println!("Image: {}", img.out.display());
+        }
+    }
     Ok(())
+}
+
+fn burn_after(b: &BurnArgs, image: &Path, dry: bool) -> Result<()> {
+    match &b.drive {
+        Some(d) => burn(d, image, &b.flags, dry),
+        None => Ok(()),
+    }
 }
 
 fn drives() -> Result<()> {
@@ -311,8 +394,8 @@ fn find_drive(sel: &str) -> Result<DriveInfo> {
         .ok_or_else(|| burner_core::Error::DriveNotFound(sel.into()).into())
 }
 
-fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry_run: bool) -> Result<()> {
-    if dry_run {
+fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
+    if dry {
         println!(
             "[burn] {} → Laufwerk {sel}{}",
             image.display(),
@@ -359,9 +442,9 @@ fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry_run: bool) -> Result<()>
     Ok(())
 }
 
-fn erase(sel: &str, full: bool, yes: bool, dry_run: bool) -> Result<()> {
+fn erase(sel: &str, full: bool, yes: bool, dry: bool) -> Result<()> {
     let mode = if full { "vollständig" } else { "schnell" };
-    if dry_run {
+    if dry {
         println!("[erase] Laufwerk {sel} ({mode})");
         return Ok(());
     }
@@ -397,6 +480,24 @@ fn mb(bytes: u64) -> String {
         format!("{:.2} GB", bytes as f64 / 1e9)
     } else {
         format!("{:.1} MB", bytes as f64 / 1e6)
+    }
+}
+
+fn hms(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn file_label(p: &Path) -> String {
+    let name = p
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string());
+    if name.chars().count() > 40 {
+        let short: String = name.chars().take(37).collect();
+        format!("{short}...")
+    } else {
+        name
     }
 }
 

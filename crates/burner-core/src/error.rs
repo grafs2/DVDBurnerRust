@@ -8,6 +8,12 @@ pub enum Error {
     #[error("input file not found: {0}")]
     InputMissing(PathBuf),
 
+    #[error("not a video file (no video stream): {0}")]
+    NotAVideo(PathBuf),
+
+    #[error("video analysis failed: {0}")]
+    ProbeFailed(String),
+
     #[error("no input given")]
     NoInput,
 

@@ -1,29 +1,81 @@
-//! Turns a [`DiscJob`] into an ordered list of [`PlannedCommand`]s.
+//! Turns a [`DiscJob`] into a [`Plan`] and executes it.
 //!
-//! Step 1 (analysis via ffprobe) is done by the caller; the planner receives
-//! the total duration so it can compute bitrates without running anything.
+//! Analysis (ffprobe, see [`crate::probe`]) is done by the caller; the planner
+//! receives the [`VideoInfo`]s so it never has to run anything itself.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::capacity;
 use crate::command::PlannedCommand;
-use crate::job::{DiscJob, DiscKind};
+use crate::image::{ImageKind, ImageSpec};
+use crate::job::{AspectRatio, DiscJob, DiscKind};
+use crate::probe::VideoInfo;
+use crate::runner::Runner;
 use crate::tools::{Tool, Toolbox};
 use crate::{Error, Result};
+
+/// A file the pipeline writes before running commands (e.g. dvdauthor XML).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedFile {
+    pub path: PathBuf,
+    pub contents: String,
+}
+
+/// Everything needed to produce the image.
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
+    /// Output directories removed before running (stale results).
+    pub clean_dirs: Vec<PathBuf>,
+    pub files: Vec<PlannedFile>,
+    pub commands: Vec<PlannedCommand>,
+    /// Image built in-process after the commands (Windows: IMAPI2FS).
+    pub image: Option<ImageSpec>,
+    /// Intermediate files/directories that can be deleted after success.
+    pub temp: Vec<PathBuf>,
+    /// Chosen DVD video bitrate, if applicable.
+    pub video_kbps: Option<u32>,
+}
+
+impl Plan {
+    pub fn step_count(&self) -> usize {
+        self.commands.len() + usize::from(self.image.is_some())
+    }
+}
+
+/// Progress notifications from [`execute`].
+#[derive(Debug)]
+pub enum Event<'a> {
+    Step {
+        index: usize,
+        total: usize,
+        description: &'a str,
+        command: Option<&'a PlannedCommand>,
+    },
+    ImageProgress {
+        done: u64,
+        total: u64,
+    },
+}
 
 pub struct Planner<'a> {
     pub tools: &'a Toolbox,
     pub dry_run: bool,
+    /// Build images in-process (IMAPI2FS) instead of via xorriso.
+    pub in_process_image: bool,
 }
 
 impl<'a> Planner<'a> {
     pub fn new(tools: &'a Toolbox, dry_run: bool) -> Self {
-        Self { tools, dry_run }
+        Self {
+            tools,
+            dry_run,
+            in_process_image: cfg!(windows),
+        }
     }
 
     /// Plan all steps up to (and including) the image file.
     /// Burning itself is handled by a [`crate::burn::Burner`].
-    pub fn plan(&self, job: &DiscJob, total_seconds: f64) -> Result<Vec<PlannedCommand>> {
+    pub fn plan(&self, job: &DiscJob, videos: &[VideoInfo]) -> Result<Plan> {
         if job.inputs.is_empty() {
             return Err(Error::NoInput);
         }
@@ -33,117 +85,310 @@ impl<'a> Planner<'a> {
                 title,
                 aspect,
                 chapter_minutes,
-            } => {
-                let kbps = capacity::dvd_video_bitrate_kbps(total_seconds, job.media).ok_or(
-                    Error::DoesNotFit {
-                        needed_mb: (total_seconds * capacity::DVD_MIN_VIDEO_KBPS as f64
-                            / 8.0
-                            / 1000.0) as u64,
-                        capacity_mb: job.media.capacity_bytes() / 1_000_000,
-                    },
-                )?;
-                self.plan_dvd(job, title, aspect.as_ffmpeg(), *chapter_minutes, kbps)
-            }
+            } => self.plan_dvd(job, videos, title, *aspect, *chapter_minutes),
             DiscKind::BluRay { title } => self.plan_bluray(job, title),
         }
     }
 
-    fn plan_data(&self, job: &DiscJob, label: &str) -> Result<Vec<PlannedCommand>> {
-        // On Windows the image is built via IMAPI2FS inside the Burner backend,
-        // but xorriso works everywhere it is installed, so we plan it here.
-        let xorriso = self.tools.resolve(Tool::Xorriso, self.dry_run)?;
-        let cmd = PlannedCommand::new("Build data image (ISO 9660 + Joliet + UDF)", xorriso)
-            .args(["-as", "mkisofs", "-J", "-R", "-udf", "-V"])
-            .arg(volume_label(label))
-            .arg("-o")
-            .arg(path_str(&job.image))
-            .args(job.inputs.iter().map(|p| path_str(p)));
-        Ok(vec![cmd])
+    fn plan_data(&self, job: &DiscJob, label: &str) -> Result<Plan> {
+        let mut plan = Plan::default();
+        if self.in_process_image {
+            plan.image = Some(ImageSpec {
+                kind: ImageKind::Data,
+                label: label.into(),
+                inputs: job.inputs.clone(),
+                media: job.media,
+                out: job.image.clone(),
+            });
+        } else {
+            let xorriso = self.tools.resolve(Tool::Xorriso, self.dry_run)?;
+            plan.commands.push(
+                PlannedCommand::new("Build data image (ISO 9660 + Joliet + UDF)", xorriso)
+                    .args(["-as", "mkisofs", "-J", "-R", "-udf", "-V"])
+                    .arg(volume_label(label))
+                    .arg("-o")
+                    .arg(path_str(&job.image))
+                    .args(job.inputs.iter().map(|p| path_str(p))),
+            );
+        }
+        Ok(plan)
     }
 
     fn plan_dvd(
         &self,
         job: &DiscJob,
+        videos: &[VideoInfo],
         title: &str,
-        aspect: &str,
+        aspect: AspectRatio,
         chapter_minutes: u32,
-        video_kbps: u32,
-    ) -> Result<Vec<PlannedCommand>> {
+    ) -> Result<Plan> {
+        if videos.len() != job.inputs.len() {
+            return Err(Error::ProbeFailed(format!(
+                "expected analysis for {} inputs, got {}",
+                job.inputs.len(),
+                videos.len()
+            )));
+        }
+        let total_seconds: f64 = videos.iter().map(|v| v.duration_s).sum();
+        let kbps = capacity::dvd_video_bitrate_kbps(total_seconds, job.media).ok_or(
+            Error::DoesNotFit {
+                needed_mb: capacity::dvd_min_size_bytes(total_seconds) / 1_000_000,
+                capacity_mb: job.media.capacity_bytes() / 1_000_000,
+            },
+        )?;
+
         let ffmpeg = self.tools.resolve(Tool::Ffmpeg, self.dry_run)?;
         let dvdauthor = self.tools.resolve(Tool::Dvdauthor, self.dry_run)?;
-        let xorriso = self.tools.resolve(Tool::Xorriso, self.dry_run)?;
 
-        let mut steps = Vec::new();
         let dvd_dir = job.work_dir.join("dvd");
-        let mut mpgs = Vec::new();
+        let xml_path = job.work_dir.join("dvdauthor.xml");
+        let mut plan = Plan {
+            clean_dirs: vec![dvd_dir.clone()],
+            video_kbps: Some(kbps),
+            ..Plan::default()
+        };
 
-        for (i, input) in job.inputs.iter().enumerate() {
+        let mut titles = Vec::new();
+        for (i, video) in videos.iter().enumerate() {
             let out = job.work_dir.join(format!("title_{:02}.mpg", i + 1));
-            steps.push(
-                PlannedCommand::new(
-                    format!("Transcode {} to DVD MPEG-2 (PAL)", file_name(input)),
-                    ffmpeg.clone(),
-                )
-                .args(["-y", "-i"])
-                .arg(path_str(input))
-                .args(["-target", "pal-dvd", "-aspect", aspect])
-                .arg("-b:v")
-                .arg(format!("{video_kbps}k"))
-                .arg("-maxrate")
-                .arg(format!("{}k", capacity::DVD_MAX_VIDEO_KBPS))
-                .args(["-c:a", "ac3", "-b:a"])
-                .arg(format!("{}k", capacity::DVD_AUDIO_KBPS))
-                .arg(path_str(&out)),
-            );
-            mpgs.push(out);
+            plan.commands
+                .push(ffmpeg_dvd_command(&ffmpeg, video, &out, aspect, kbps));
+            titles.push(DvdTitle {
+                mpg: out.clone(),
+                chapters: chapter_list(chapter_minutes, video.duration_s),
+            });
+            plan.temp.push(out);
         }
 
-        let chapters = chapter_list(chapter_minutes);
-        for mpg in &mpgs {
-            let mut c = PlannedCommand::new(
-                format!("Add {} as DVD title", file_name(mpg)),
-                dvdauthor.clone(),
-            )
-            .arg("-o")
-            .arg(path_str(&dvd_dir))
-            .arg("-t");
-            if let Some(ch) = &chapters {
-                c = c.arg("-c").arg(ch.clone());
-            }
-            steps.push(c.arg(path_str(mpg)));
+        plan.files.push(PlannedFile {
+            path: xml_path.clone(),
+            contents: dvdauthor_xml(&dvd_dir, &titles, aspect),
+        });
+        plan.commands.push(
+            PlannedCommand::new("Author DVD-Video (VIDEO_TS, autoplay)", dvdauthor)
+                // Without menus dvdauthor cannot infer the VMGM video format.
+                .env("VIDEO_FORMAT", "PAL")
+                .arg("-x")
+                .arg(path_str(&xml_path)),
+        );
+        plan.temp.push(xml_path);
+        plan.temp.push(dvd_dir.clone());
+
+        if self.in_process_image {
+            plan.image = Some(ImageSpec {
+                kind: ImageKind::DvdVideo,
+                label: title.into(),
+                inputs: vec![dvd_dir],
+                media: job.media,
+                out: job.image.clone(),
+            });
+        } else {
+            let xorriso = self.tools.resolve(Tool::Xorriso, self.dry_run)?;
+            plan.commands.push(
+                PlannedCommand::new("Build DVD-Video image (UDF 1.02 bridge)", xorriso)
+                    .args(["-as", "mkisofs", "-dvd-video", "-V"])
+                    .arg(volume_label(title))
+                    .arg("-o")
+                    .arg(path_str(&job.image))
+                    .arg(path_str(&dvd_dir)),
+            );
         }
-        steps.push(
-            PlannedCommand::new("Write DVD table of contents (VIDEO_TS.IFO)", dvdauthor)
-                .arg("-o")
-                .arg(path_str(&dvd_dir))
-                .arg("-T"),
-        );
-        steps.push(
-            PlannedCommand::new("Build DVD-Video image (UDF 1.02 bridge)", xorriso)
-                .args(["-as", "mkisofs", "-dvd-video", "-V"])
-                .arg(volume_label(title))
-                .arg("-o")
-                .arg(path_str(&job.image))
-                .arg(path_str(&dvd_dir)),
-        );
-        Ok(steps)
+        Ok(plan)
     }
 
-    fn plan_bluray(&self, job: &DiscJob, title: &str) -> Result<Vec<PlannedCommand>> {
+    fn plan_bluray(&self, job: &DiscJob, title: &str) -> Result<Plan> {
         let tsmuxer = self.tools.resolve(Tool::TsMuxer, self.dry_run)?;
         // TODO(roadmap 5): transcode non-compliant inputs with ffmpeg first and
-        // write the .meta file to disk (see `bluray_meta`).
+        // derive tracks from ffprobe results.
         let meta = job.work_dir.join("bluray.meta");
-        Ok(vec![PlannedCommand::new(
-            format!(
-                "Mux Blu-ray '{title}' (BDMV + ISO) – meta file: {}",
-                path_str(&meta)
-            ),
-            tsmuxer,
-        )
-        .arg(path_str(&meta))
-        .arg(path_str(&job.image))])
+        Ok(Plan {
+            files: vec![PlannedFile {
+                path: meta.clone(),
+                contents: bluray_meta(title, &job.inputs),
+            }],
+            commands: vec![PlannedCommand::new(
+                format!("Mux Blu-ray '{title}' (BDMV + ISO)"),
+                tsmuxer,
+            )
+            .arg(path_str(&meta))
+            .arg(path_str(&job.image))],
+            temp: vec![meta],
+            ..Plan::default()
+        })
     }
+}
+
+/// Run a plan: clean output dirs, write files, run commands, build the image.
+pub fn execute(plan: &Plan, runner: &Runner, on_event: &mut dyn FnMut(Event<'_>)) -> Result<()> {
+    if !runner.dry_run {
+        for d in &plan.clean_dirs {
+            if d.exists() {
+                std::fs::remove_dir_all(d)?;
+            }
+        }
+        for f in &plan.files {
+            if let Some(parent) = f.path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&f.path, &f.contents)?;
+        }
+    }
+    let total = plan.step_count();
+    for (i, cmd) in plan.commands.iter().enumerate() {
+        on_event(Event::Step {
+            index: i + 1,
+            total,
+            description: &cmd.description,
+            command: Some(cmd),
+        });
+        runner.run(cmd)?;
+    }
+    if let Some(spec) = &plan.image {
+        let description = match spec.kind {
+            ImageKind::Data => "Build data image (ISO 9660 + Joliet + UDF, IMAPI2FS)",
+            ImageKind::DvdVideo => "Build DVD-Video image (ISO 9660 + UDF 1.02, IMAPI2FS)",
+        };
+        on_event(Event::Step {
+            index: total,
+            total,
+            description,
+            command: None,
+        });
+        if !runner.dry_run {
+            crate::image::build_image(spec, &mut |done, total| {
+                on_event(Event::ImageProgress { done, total })
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove a plan's intermediate files after success.
+pub fn remove_temp(plan: &Plan) {
+    for p in &plan.temp {
+        let _ = if p.is_dir() {
+            std::fs::remove_dir_all(p)
+        } else {
+            std::fs::remove_file(p)
+        };
+    }
+}
+
+fn ffmpeg_dvd_command(
+    ffmpeg: &Path,
+    video: &VideoInfo,
+    out: &Path,
+    aspect: AspectRatio,
+    video_kbps: u32,
+) -> PlannedCommand {
+    let mut c = PlannedCommand::new(
+        format!(
+            "Transcode {} to DVD MPEG-2 (PAL {}, {} kbit/s)",
+            file_name(&video.path),
+            aspect.as_ffmpeg(),
+            video_kbps
+        ),
+        ffmpeg,
+    )
+    .args(["-y", "-hide_banner", "-nostdin", "-i"])
+    .arg(path_str(&video.path));
+    if video.has_audio {
+        c = c.args(["-map", "0:v:0", "-map", "0:a:0"]);
+    } else {
+        // DVD players expect an audio track: add silence.
+        c = c
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=48000",
+            ])
+            .args(["-map", "0:v:0", "-map", "1:a:0", "-shortest"]);
+    }
+    c.arg("-vf")
+        .arg(dvd_video_filter(video.dar, aspect))
+        .args(["-target", "pal-dvd", "-aspect", aspect.as_ffmpeg()])
+        .arg("-b:v")
+        .arg(format!("{video_kbps}k"))
+        .arg("-maxrate")
+        .arg(format!("{}k", capacity::DVD_MAX_VIDEO_KBPS))
+        .args(["-c:a", "ac3", "-ar", "48000", "-ac", "2", "-b:a"])
+        .arg(format!("{}k", capacity::DVD_AUDIO_KBPS))
+        .arg(path_str(out))
+}
+
+/// ffmpeg filter that fits a source with display aspect `dar` into a
+/// 720×576 PAL frame with display aspect `target`, adding black bars
+/// (letterbox / pillarbox) instead of distorting the picture.
+pub fn dvd_video_filter(dar: f64, target: AspectRatio) -> String {
+    const W: f64 = 720.0;
+    const H: f64 = 576.0;
+    let t = target.value();
+    let sar = target.pal_sar();
+    if dar <= 0.0 || ((dar - t) / t).abs() < 0.03 {
+        return format!("scale=720:576,setsar={sar}");
+    }
+    let (w, h) = if dar > t {
+        (W, even(H * t / dar))
+    } else {
+        (even(W * dar / t), H)
+    };
+    format!("scale={w}:{h},pad=720:576:(ow-iw)/2:(oh-ih)/2:black,setsar={sar}")
+}
+
+fn even(x: f64) -> f64 {
+    ((x / 2.0).round() * 2.0).max(2.0)
+}
+
+struct DvdTitle {
+    mpg: PathBuf,
+    chapters: Option<String>,
+}
+
+/// dvdauthor project: no menu, disc starts title 1 automatically and plays
+/// all titles one after another.
+fn dvdauthor_xml(dest: &Path, titles: &[DvdTitle], aspect: AspectRatio) -> String {
+    let widescreen = match aspect {
+        AspectRatio::SixteenNine => " widescreen=\"nopanscan\"",
+        AspectRatio::FourThree => "",
+    };
+    let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    s += &format!("<dvdauthor dest=\"{}\">\n", xml_escape(&path_str(dest)));
+    s += "  <vmgm>\n    <fpc>jump title 1;</fpc>\n  </vmgm>\n";
+    s += "  <titleset>\n    <titles>\n";
+    s += &format!(
+        "      <video format=\"pal\" aspect=\"{}\"{widescreen}/>\n",
+        aspect.as_ffmpeg()
+    );
+    s += "      <audio format=\"ac3\"/>\n";
+    for (i, t) in titles.iter().enumerate() {
+        let chapters = t
+            .chapters
+            .as_ref()
+            .map(|c| format!(" chapters=\"{c}\""))
+            .unwrap_or_default();
+        let post = if i + 1 < titles.len() {
+            format!("jump title {};", i + 2)
+        } else {
+            "exit;".to_string()
+        };
+        s += "      <pgc>\n";
+        s += &format!(
+            "        <vob file=\"{}\"{chapters}/>\n",
+            xml_escape(&path_str(&t.mpg))
+        );
+        s += &format!("        <post>{post}</post>\n");
+        s += "      </pgc>\n";
+    }
+    s += "    </titles>\n  </titleset>\n</dvdauthor>\n";
+    s
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Content of a tsMuxeR meta file for a menu-less Blu-ray.
@@ -162,14 +407,15 @@ pub fn bluray_meta(title: &str, inputs: &[impl AsRef<Path>]) -> String {
     s
 }
 
-/// dvdauthor chapter list like `0,5:00,10:00,...` up to 4 hours.
-fn chapter_list(minutes: u32) -> Option<String> {
+/// dvdauthor chapter list like `0,0:05:00,0:10:00` for a title of the given
+/// length. No chapter is placed in the last 10 seconds.
+fn chapter_list(minutes: u32, duration_s: f64) -> Option<String> {
     if minutes == 0 {
         return None;
     }
     let mut parts = vec!["0".to_string()];
     let mut t = minutes;
-    while t < 240 {
+    while f64::from(t * 60) < duration_s - 10.0 {
         parts.push(format!("{}:{:02}:00", t / 60, t % 60));
         t += minutes;
     }
@@ -210,8 +456,7 @@ fn file_name(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::job::{AspectRatio, MediaSize};
-    use std::path::PathBuf;
+    use crate::job::MediaSize;
 
     fn job(kind: DiscKind, inputs: &[&str]) -> DiscJob {
         DiscJob {
@@ -223,6 +468,29 @@ mod tests {
         }
     }
 
+    fn dvd(chapter_minutes: u32) -> DiscKind {
+        DiscKind::DvdVideo {
+            title: "Ferien".into(),
+            aspect: AspectRatio::SixteenNine,
+            chapter_minutes,
+        }
+    }
+
+    fn videos(inputs: &[&str], seconds: f64) -> Vec<VideoInfo> {
+        inputs
+            .iter()
+            .map(|p| VideoInfo::assumed(Path::new(p), seconds))
+            .collect()
+    }
+
+    fn planner(tb: &Toolbox, in_process: bool) -> Planner<'_> {
+        Planner {
+            tools: tb,
+            dry_run: true,
+            in_process_image: in_process,
+        }
+    }
+
     #[test]
     fn label_is_sanitized() {
         assert_eq!(volume_label("Ferien 2025 – Tessin"), "FERIEN_2025___TESSIN");
@@ -230,54 +498,140 @@ mod tests {
     }
 
     #[test]
-    fn chapters_every_five_minutes() {
-        let c = chapter_list(5).unwrap();
-        assert!(c.starts_with("0,0:05:00,0:10:00"));
-        assert!(chapter_list(0).is_none());
+    fn chapters_stop_before_end_of_title() {
+        assert_eq!(
+            chapter_list(5, 16.0 * 60.0).unwrap(),
+            "0,0:05:00,0:10:00,0:15:00"
+        );
+        // 10:05 long → no chapter at 10:00 (too close to the end)
+        assert_eq!(chapter_list(5, 605.0).unwrap(), "0,0:05:00");
+        assert_eq!(
+            chapter_list(30, 2.0 * 3600.0).unwrap().matches(',').count(),
+            3
+        );
+        assert!(chapter_list(0, 600.0).is_none());
     }
 
     #[test]
-    fn dvd_plan_has_expected_steps() {
-        let tb = Toolbox::default();
-        let p = Planner::new(&tb, true);
-        let j = job(
-            DiscKind::DvdVideo {
-                title: "Ferien".into(),
-                aspect: AspectRatio::SixteenNine,
-                chapter_minutes: 5,
-            },
-            &["a.mp4", "b.mov"],
+    fn filter_keeps_aspect_with_bars() {
+        let w = AspectRatio::SixteenNine;
+        assert_eq!(
+            dvd_video_filter(16.0 / 9.0, w),
+            "scale=720:576,setsar=64/45"
         );
-        let steps = p.plan(&j, 3600.0).unwrap();
-        // 2× ffmpeg, 2× dvdauthor title, 1× dvdauthor TOC, 1× xorriso
-        assert_eq!(steps.len(), 6);
-        assert!(steps[0].args.contains(&"pal-dvd".to_string()));
-        assert!(steps[5].args.contains(&"-dvd-video".to_string()));
+        // Cinemascope 2.39:1 → letterbox inside 16:9
+        assert_eq!(
+            dvd_video_filter(2.39, w),
+            "scale=720:428,pad=720:576:(ow-iw)/2:(oh-ih)/2:black,setsar=64/45"
+        );
+        // Portrait phone video 9:16 → pillarbox
+        assert_eq!(
+            dvd_video_filter(9.0 / 16.0, w),
+            "scale=228:576,pad=720:576:(ow-iw)/2:(oh-ih)/2:black,setsar=64/45"
+        );
+        // 16:9 source on a 4:3 disc → letterbox
+        assert_eq!(
+            dvd_video_filter(16.0 / 9.0, AspectRatio::FourThree),
+            "scale=720:432,pad=720:576:(ow-iw)/2:(oh-ih)/2:black,setsar=16/15"
+        );
+    }
+
+    #[test]
+    fn dvd_plan_windows_builds_image_in_process() {
+        let tb = Toolbox::default();
+        let inputs = ["a.mp4", "b.mov"];
+        let plan = planner(&tb, true)
+            .plan(&job(dvd(5), &inputs), &videos(&inputs, 1800.0))
+            .unwrap();
+        // 2× ffmpeg, 1× dvdauthor, image in-process
+        assert_eq!(plan.commands.len(), 3);
+        assert_eq!(plan.step_count(), 4);
+        assert!(plan.commands[0].args.contains(&"pal-dvd".to_string()));
+        assert_eq!(plan.commands[2].args[0], "-x");
+        let img = plan.image.as_ref().unwrap();
+        assert_eq!(img.kind, ImageKind::DvdVideo);
+        assert_eq!(img.inputs, vec![PathBuf::from("work").join("dvd")]);
+        assert_eq!(plan.clean_dirs, vec![PathBuf::from("work").join("dvd")]);
+        // 1 h on DVD-5 → maximum quality
+        assert_eq!(plan.video_kbps, Some(capacity::DVD_MAX_AVG_VIDEO_KBPS));
+    }
+
+    #[test]
+    fn dvd_plan_elsewhere_uses_xorriso() {
+        let tb = Toolbox::default();
+        let plan = planner(&tb, false)
+            .plan(&job(dvd(5), &["a.mp4"]), &videos(&["a.mp4"], 600.0))
+            .unwrap();
+        assert!(plan.image.is_none());
+        assert!(plan
+            .commands
+            .last()
+            .unwrap()
+            .args
+            .contains(&"-dvd-video".to_string()));
+    }
+
+    #[test]
+    fn dvdauthor_xml_autoplays_and_chains_titles() {
+        let tb = Toolbox::default();
+        let inputs = ["a.mp4", "b & c.mp4"];
+        let plan = planner(&tb, true)
+            .plan(&job(dvd(5), &inputs), &videos(&inputs, 700.0))
+            .unwrap();
+        let xml = &plan.files[0].contents;
+        let author = &plan.commands[2];
+        assert!(author
+            .env
+            .contains(&("VIDEO_FORMAT".to_string(), "PAL".to_string())));
+        assert!(xml.contains("<fpc>jump title 1;</fpc>"));
+        assert!(xml.contains("<post>jump title 2;</post>"));
+        assert!(xml.contains("<post>exit;</post>"));
+        assert!(xml.contains("aspect=\"16:9\" widescreen=\"nopanscan\""));
+        assert!(xml.contains("chapters=\"0,0:05:00,0:10:00\""));
+        assert!(xml.contains("title_02.mpg"));
+        assert_eq!(xml.matches("<pgc>").count(), 2);
+    }
+
+    #[test]
+    fn silent_video_gets_audio_track() {
+        let tb = Toolbox::default();
+        let mut v = videos(&["a.mp4"], 60.0);
+        v[0].has_audio = false;
+        let plan = planner(&tb, true)
+            .plan(&job(dvd(0), &["a.mp4"]), &v)
+            .unwrap();
+        let args = &plan.commands[0].args;
+        assert!(args.iter().any(|a| a.starts_with("anullsrc")));
+        assert!(args.contains(&"-shortest".to_string()));
+        assert!(!plan.files[0].contents.contains("chapters="));
     }
 
     #[test]
     fn too_long_dvd_is_rejected() {
         let tb = Toolbox::default();
-        let p = Planner::new(&tb, true);
-        let j = job(
-            DiscKind::DvdVideo {
-                title: "x".into(),
-                aspect: AspectRatio::FourThree,
-                chapter_minutes: 0,
-            },
-            &["a.mp4"],
-        );
-        assert!(matches!(
-            p.plan(&j, 10.0 * 3600.0),
-            Err(Error::DoesNotFit { .. })
-        ));
+        let r =
+            planner(&tb, true).plan(&job(dvd(0), &["a.mp4"]), &videos(&["a.mp4"], 10.0 * 3600.0));
+        assert!(matches!(r, Err(Error::DoesNotFit { .. })));
+    }
+
+    #[test]
+    fn data_plan_per_platform() {
+        let tb = Toolbox::default();
+        let j = job(DiscKind::Data { label: "x".into() }, &["C:\\Bilder"]);
+        let p = planner(&tb, true).plan(&j, &[]).unwrap();
+        assert!(p.commands.is_empty());
+        assert_eq!(p.image.unwrap().kind, ImageKind::Data);
+        let p = planner(&tb, false).plan(&j, &[]).unwrap();
+        assert!(p.commands[0].args.contains(&"-udf".to_string()));
     }
 
     #[test]
     fn empty_input_is_rejected() {
         let tb = Toolbox::default();
-        let p = Planner::new(&tb, true);
         let j = job(DiscKind::Data { label: "x".into() }, &[]);
-        assert!(matches!(p.plan(&j, 0.0), Err(Error::NoInput)));
+        assert!(matches!(
+            planner(&tb, true).plan(&j, &[]),
+            Err(Error::NoInput)
+        ));
     }
 }

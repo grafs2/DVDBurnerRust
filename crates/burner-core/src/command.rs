@@ -8,6 +8,8 @@ pub struct PlannedCommand {
     pub description: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Extra environment variables for this process.
+    pub env: Vec<(String, String)>,
 }
 
 impl PlannedCommand {
@@ -16,6 +18,7 @@ impl PlannedCommand {
             description: description.into(),
             program: program.into(),
             args: Vec::new(),
+            env: Vec::new(),
         }
     }
 
@@ -32,10 +35,18 @@ impl PlannedCommand {
         self.args.extend(it.into_iter().map(Into::into));
         self
     }
+
+    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
 }
 
 impl fmt::Display for PlannedCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (k, v) in &self.env {
+            write!(f, "{k}={v} ")?;
+        }
         write!(f, "{}", self.program.display())?;
         for a in &self.args {
             if a.contains(' ') {

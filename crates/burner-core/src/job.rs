@@ -36,6 +36,22 @@ impl AspectRatio {
             AspectRatio::SixteenNine => "16:9",
         }
     }
+
+    /// Display aspect ratio as a number.
+    pub fn value(self) -> f64 {
+        match self {
+            AspectRatio::FourThree => 4.0 / 3.0,
+            AspectRatio::SixteenNine => 16.0 / 9.0,
+        }
+    }
+
+    /// Pixel aspect ratio of a 720×576 PAL frame with this DAR.
+    pub fn pal_sar(self) -> &'static str {
+        match self {
+            AspectRatio::FourThree => "16/15",
+            AspectRatio::SixteenNine => "64/45",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

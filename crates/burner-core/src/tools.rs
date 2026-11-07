@@ -41,6 +41,31 @@ impl Tool {
         }
     }
 
+    /// Subdirectories of the local tools dir that may contain this tool.
+    /// dvdauthor on Windows usually comes from DVDStyler's `bin` folder
+    /// (together with the DLLs it needs), so it lives in `tools/dvdstyler/`.
+    fn local_subdirs(self) -> &'static [&'static str] {
+        match self {
+            Tool::Dvdauthor => &["dvdstyler"],
+            _ => &[],
+        }
+    }
+
+    /// Well-known install locations checked after PATH.
+    fn install_dirs(self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        if cfg!(windows) && self == Tool::Dvdauthor {
+            for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+                if let Some(base) = std::env::var_os(var) {
+                    let base = PathBuf::from(base);
+                    dirs.push(base.join("DVDStyler").join("bin"));
+                    dirs.push(base.join("Programs").join("DVDStyler").join("bin"));
+                }
+            }
+        }
+        dirs
+    }
+
     /// Whether the tool is required on the current platform.
     pub fn required_here(self) -> bool {
         !(cfg!(windows) && self == Tool::Xorriso)
@@ -59,14 +84,24 @@ impl Toolbox {
         Self { local_dir }
     }
 
-    /// Locate a tool in `local_dir` first, then PATH.
+    /// Locate a tool in `local_dir` (and tool-specific subdirs), then PATH,
+    /// then well-known install locations.
     pub fn find(&self, tool: Tool) -> Option<PathBuf> {
         if let Some(dir) = &self.local_dir {
-            if let Some(p) = find_in_dir(dir, tool.name()) {
-                return Some(p);
+            let local = std::iter::once(dir.clone())
+                .chain(tool.local_subdirs().iter().map(|s| dir.join(s)));
+            for d in local {
+                if let Some(p) = find_in_dir(&d, tool.name()) {
+                    return Some(p);
+                }
             }
         }
-        which::which(tool.name()).ok()
+        if let Ok(p) = which::which(tool.name()) {
+            return Some(p);
+        }
+        tool.install_dirs()
+            .iter()
+            .find_map(|d| find_in_dir(d, tool.name()))
     }
 
     /// Like [`find`](Self::find), but in dry-run mode falls back to the bare

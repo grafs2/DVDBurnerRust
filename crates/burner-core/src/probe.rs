@@ -65,6 +65,42 @@ pub fn probe_command(ffprobe: &Path, input: &Path) -> PlannedCommand {
         .arg(input.to_string_lossy())
 }
 
+/// ffmpeg invocation that writes one JPEG frame (at `at_s` seconds, fitted
+/// into `max_w`×`max_h`, rotation applied) to stdout.
+pub fn thumbnail_command(
+    ffmpeg: &Path,
+    input: &Path,
+    at_s: f64,
+    max_w: u32,
+    max_h: u32,
+) -> PlannedCommand {
+    PlannedCommand::new(format!("Vorschaubild {}", input.display()), ffmpeg)
+        .args(["-loglevel", "error", "-ss"])
+        .arg(format!("{:.2}", at_s.max(0.0)))
+        .arg("-i")
+        .arg(input.to_string_lossy())
+        .args(["-frames:v", "1", "-an", "-vf"])
+        .arg(format!(
+            "scale={max_w}:{max_h}:force_original_aspect_ratio=decrease"
+        ))
+        .args(["-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "pipe:1"])
+}
+
+/// A JPEG preview frame of `info` taken at 10 % of its duration.
+pub fn thumbnail(tools: &Toolbox, info: &VideoInfo, max_w: u32, max_h: u32) -> Result<Vec<u8>> {
+    let ffmpeg = tools.resolve(Tool::Ffmpeg, false)?;
+    let at = (info.duration_s * 0.1).min(30.0);
+    let jpeg = Runner::new(false)
+        .capture_bytes(&thumbnail_command(&ffmpeg, &info.path, at, max_w, max_h))?;
+    if jpeg.is_empty() {
+        return Err(Error::ProbeFailed(format!(
+            "{}: no preview frame",
+            info.path.display()
+        )));
+    }
+    Ok(jpeg)
+}
+
 /// Run ffprobe on `input` and parse the result.
 pub fn analyze(tools: &Toolbox, input: &Path) -> Result<VideoInfo> {
     if !input.is_file() {
@@ -275,6 +311,15 @@ mod tests {
       ],
       "format": {"duration":"600.0"}
     }"#;
+
+    #[test]
+    fn thumbnail_writes_one_fitted_jpeg_to_stdout() {
+        let c = thumbnail_command(Path::new("ffmpeg"), Path::new("a.mp4"), 6.24, 160, 90);
+        let a = c.args.join(" ");
+        assert!(a.contains("-ss 6.24 -i a.mp4 -frames:v 1"), "{a}");
+        assert!(a.contains("scale=160:90:force_original_aspect_ratio=decrease"));
+        assert!(a.ends_with("-c:v mjpeg -q:v 5 pipe:1"));
+    }
 
     #[test]
     fn portrait_phone_video_is_rotated() {

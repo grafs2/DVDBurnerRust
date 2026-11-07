@@ -1,0 +1,373 @@
+//! DVDBurner desktop GUI (Tauri v2).
+//!
+//! The web frontend lives in `app/ui` (static files, no bundler). This crate
+//! only exposes thin `#[tauri::command]`s on top of `burner-core`; all business
+//! logic stays in the core library.
+
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
+use burner_core::burn::{default_burner, DriveInfo, MediaInfo};
+use burner_core::job::{AspectRatio, MediaSize};
+use burner_core::probe::{self, VideoInfo};
+use burner_core::tools::{Tool, Toolbox};
+use burner_core::{capacity, inputs};
+use serde::Serialize;
+use tauri_plugin_dialog::DialogExt;
+
+/// Drive as sent to the frontend.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DriveDto {
+    id: String,
+    name: String,
+    /// `D:` (first mount point), empty if unknown.
+    letter: String,
+    media: Option<MediaDto>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaDto {
+    kind: String,
+    status: String,
+    blank: bool,
+    /// Can be burned right now (blank, appendable or overwritable, not protected).
+    writable: bool,
+    rewritable: bool,
+    total_bytes: u64,
+    free_bytes: u64,
+}
+
+impl From<&MediaInfo> for MediaDto {
+    fn from(m: &MediaInfo) -> Self {
+        MediaDto {
+            kind: m.kind.clone(),
+            status: m.status_text().to_string(),
+            blank: m.blank,
+            writable: m.supported
+                && !m.write_protected
+                && (m.blank || m.appendable || m.overwritable),
+            rewritable: m.rewritable,
+            total_bytes: m.total_bytes,
+            free_bytes: m.free_bytes,
+        }
+    }
+}
+
+impl From<&DriveInfo> for DriveDto {
+    fn from(d: &DriveInfo) -> Self {
+        DriveDto {
+            id: d.id.clone(),
+            name: d.display_name.clone(),
+            letter: d
+                .mount_points
+                .first()
+                .map(|m| m.trim_end_matches(['\\', '/']).to_string())
+                .unwrap_or_default(),
+            media: d.media.as_ref().map(MediaDto::from),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolDto {
+    name: &'static str,
+    purpose: &'static str,
+    required: bool,
+    path: Option<String>,
+}
+
+/// Local `tools/` directory: next to the executable, in the working
+/// directory, or (during development) in the workspace root.
+fn tools_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("tools"));
+        }
+    }
+    candidates.push(PathBuf::from("tools"));
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools"));
+    candidates.into_iter().find(|p| p.is_dir())
+}
+
+/// COM/IMAPI2 calls block (and need their own apartment), so run them off the
+/// async runtime.
+async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> burner_core::Result<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_drives() -> Result<Vec<DriveDto>, String> {
+    blocking(|| {
+        let drives = default_burner().list_drives()?;
+        Ok(drives.iter().map(DriveDto::from).collect())
+    })
+    .await
+}
+
+#[tauri::command]
+fn doctor() -> Vec<ToolDto> {
+    let tb = Toolbox::new(tools_dir());
+    Tool::ALL
+        .into_iter()
+        .map(|t| ToolDto {
+            name: t.name(),
+            purpose: t.purpose(),
+            required: t.required_here(),
+            path: tb.find(t).map(|p| p.display().to_string()),
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------ videos
+
+/// Analysed videos, keyed by path. Filled by `analyze_video`, read by the
+/// summary (and later by the burn pipeline), so the frontend only has to
+/// send paths.
+#[derive(Default)]
+struct AppState {
+    videos: Arc<Mutex<HashMap<PathBuf, VideoInfo>>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoDto {
+    path: String,
+    name: String,
+    duration_s: f64,
+    width: u32,
+    height: u32,
+    fps: f64,
+    codec: String,
+    has_audio: bool,
+    /// `wide` (≥ 16:10), `standard` (≈ 4:3) or `portrait`.
+    shape: &'static str,
+    /// Recording date (or file date) as Unix milliseconds.
+    date_ms: Option<f64>,
+    /// `true` if `date_ms` comes from the file instead of the video metadata.
+    date_from_file: bool,
+}
+
+impl From<&VideoInfo> for VideoDto {
+    fn from(v: &VideoInfo) -> Self {
+        let ms = |t: SystemTime| {
+            t.duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as f64)
+                .ok()
+        };
+        VideoDto {
+            path: v.path.display().to_string(),
+            name: v
+                .path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            duration_s: v.duration_s,
+            width: v.width,
+            height: v.height,
+            fps: v.fps,
+            codec: v.video_codec.clone(),
+            has_audio: v.has_audio,
+            shape: if v.dar >= 1.55 {
+                "wide"
+            } else if v.dar < 0.95 {
+                "portrait"
+            } else {
+                "standard"
+            },
+            date_ms: v.date_key().and_then(ms),
+            date_from_file: v.recorded.is_none(),
+        }
+    }
+}
+
+/// Files passed on the command line (e.g. dropped onto the program icon).
+#[tauri::command]
+fn initial_inputs() -> Vec<String> {
+    std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .collect()
+}
+
+/// Native file dialog for videos.
+#[tauri::command]
+async fn pick_videos(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Videos auswählen")
+            .add_filter("Videos", inputs::VIDEO_EXTENSIONS)
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.into_path().ok())
+            .map(|p| p.display().to_string())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Dropped/picked paths → list of files (folders are replaced by their videos).
+#[tauri::command]
+fn expand_inputs(paths: Vec<String>) -> Vec<String> {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    inputs::expand_dropped(&paths)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tauri::command]
+async fn analyze_video(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<VideoDto, String> {
+    let cache = state.videos.clone();
+    let path = PathBuf::from(path);
+    if let Some(v) = cache.lock().unwrap().get(&path) {
+        return Ok(VideoDto::from(v));
+    }
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        probe::analyze(&Toolbox::new(tools_dir()), &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| analyze_error_text(&e))?;
+    let dto = VideoDto::from(&info);
+    cache.lock().unwrap().insert(info.path.clone(), info);
+    Ok(dto)
+}
+
+/// Short German message for a track that cannot be used.
+fn analyze_error_text(e: &burner_core::Error) -> String {
+    use burner_core::Error as E;
+    match e {
+        E::InputMissing(_) => "Datei nicht gefunden".into(),
+        E::NotAVideo(_) => "Keine Videospur gefunden".into(),
+        E::ToolMissing(t) => format!("{t} fehlt – siehe Tool-Status oben rechts"),
+        E::CommandFailed { output, .. } => {
+            // ffprobe prints "<path>: <reason>"; keep only the reason.
+            let reason = output
+                .lines()
+                .last()
+                .map(|l| l.rsplit(": ").next().unwrap_or(l).trim())
+                .filter(|r| !r.is_empty())
+                .unwrap_or("unbekannter Fehler");
+            format!("Nicht lesbar – {reason}")
+        }
+        other => other
+            .to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+/// Preview frame of an analysed video as `data:` URL.
+#[tauri::command]
+async fn thumbnail(path: String, state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let info = state
+        .videos
+        .lock()
+        .unwrap()
+        .get(&PathBuf::from(&path))
+        .cloned()
+        .ok_or("Video nicht analysiert")?;
+    let jpeg =
+        blocking(move || probe::thumbnail(&Toolbox::new(tools_dir()), &info, 176, 100)).await?;
+    Ok(format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg)))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DvdSummaryDto {
+    titles: usize,
+    total_s: f64,
+    /// Aspect ratio that will be used (`16:9` / `4:3`).
+    aspect: &'static str,
+    video_kbps: Option<u32>,
+    fits: bool,
+    used_fraction: f64,
+    quality: &'static str,
+    capacity_bytes: u64,
+}
+
+fn parse_media(media: &str) -> MediaSize {
+    match media {
+        "dvd9" => MediaSize::Dvd9,
+        _ => MediaSize::Dvd5,
+    }
+}
+
+/// Live capacity / quality for the video DVD tab.
+#[tauri::command]
+fn dvd_summary(
+    paths: Vec<String>,
+    media: String,
+    aspect: String,
+    state: tauri::State<'_, AppState>,
+) -> DvdSummaryDto {
+    let infos: Vec<VideoInfo> = {
+        let cache = state.videos.lock().unwrap();
+        paths
+            .iter()
+            .filter_map(|p| cache.get(&PathBuf::from(p)).cloned())
+            .collect()
+    };
+    let media = parse_media(&media);
+    let aspect = match aspect.as_str() {
+        "16:9" => AspectRatio::SixteenNine,
+        "4:3" => AspectRatio::FourThree,
+        _ => probe::choose_aspect(&infos),
+    };
+    let total_s: f64 = infos.iter().map(|i| i.duration_s).sum();
+    let est = capacity::dvd_estimate(total_s, media);
+    DvdSummaryDto {
+        titles: infos.len(),
+        total_s,
+        aspect: aspect.as_ffmpeg(),
+        video_kbps: est.video_kbps,
+        fits: est.fits(),
+        used_fraction: est.used_fraction,
+        quality: est.quality,
+        capacity_bytes: media.capacity_bytes(),
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            list_drives,
+            doctor,
+            initial_inputs,
+            pick_videos,
+            expand_inputs,
+            analyze_video,
+            thumbnail,
+            dvd_summary
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running DVDBurner");
+}

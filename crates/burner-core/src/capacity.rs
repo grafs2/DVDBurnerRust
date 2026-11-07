@@ -47,6 +47,42 @@ pub fn dvd_quality_hint(video_kbps: u32) -> &'static str {
     }
 }
 
+/// Capacity check for a video DVD, for live display while titles are added.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DvdEstimate {
+    pub total_s: f64,
+    /// Average video bitrate that will be used, `None` if it does not fit.
+    pub video_kbps: Option<u32>,
+    /// Estimated share of the medium used (> 1.0 if it does not fit, then
+    /// computed at the minimum bitrate).
+    pub used_fraction: f64,
+    pub quality: &'static str,
+}
+
+impl DvdEstimate {
+    pub fn fits(&self) -> bool {
+        self.video_kbps.is_some()
+    }
+}
+
+pub fn dvd_estimate(total_s: f64, media: MediaSize) -> DvdEstimate {
+    let cap = media.capacity_bytes() as f64;
+    let video_kbps = dvd_video_bitrate_kbps(total_s, media);
+    let (used_fraction, quality) = match video_kbps {
+        Some(v) => {
+            let bytes = total_s * (v + DVD_AUDIO_KBPS) as f64 * 1000.0 / 8.0 / (1.0 - OVERHEAD);
+            (bytes / cap, dvd_quality_hint(v))
+        }
+        None => (dvd_min_size_bytes(total_s) as f64 / cap, "passt nicht"),
+    };
+    DvdEstimate {
+        total_s,
+        video_kbps,
+        used_fraction,
+        quality,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +110,18 @@ mod tests {
     fn two_hours_on_dvd5_is_reduced() {
         let kbps = dvd_video_bitrate_kbps(2.0 * 3600.0, MediaSize::Dvd5).unwrap();
         assert!(kbps > 4_000 && kbps < 5_000, "got {kbps}");
+    }
+
+    #[test]
+    fn estimate_fills_dvd_for_long_content() {
+        let e = dvd_estimate(2.0 * 3600.0, MediaSize::Dvd5);
+        assert!(e.fits());
+        assert!(e.used_fraction > 0.95 && e.used_fraction <= 1.0, "{e:?}");
+        let short = dvd_estimate(600.0, MediaSize::Dvd5);
+        assert!(short.used_fraction < 0.2);
+        assert_eq!(short.quality, "sehr gut");
+        let long = dvd_estimate(8.0 * 3600.0, MediaSize::Dvd5);
+        assert!(!long.fits() && long.used_fraction > 1.0);
     }
 
     #[test]

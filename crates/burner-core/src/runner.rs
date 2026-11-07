@@ -75,11 +75,24 @@ impl Runner {
     /// Run a read-only command (e.g. ffprobe) and return its stdout.
     /// Executed even in dry-run mode, since it changes nothing.
     pub fn capture(&self, step: &PlannedCommand) -> Result<String> {
-        let out = Command::new(&step.program)
-            .args(&step.args)
+        let out = self.capture_bytes(step)?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Run a command and return its raw stdout (e.g. an image from ffmpeg).
+    pub fn capture_bytes(&self, step: &PlannedCommand) -> Result<Vec<u8>> {
+        let mut cmd = Command::new(&step.program);
+        cmd.args(&step.args)
             .envs(step.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .output()?;
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            // No console window flashing up when called from the GUI.
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let out = cmd.output()?;
         if !out.status.success() {
             return Err(Error::CommandFailed {
                 program: program_name(step),
@@ -87,7 +100,7 @@ impl Runner {
                 output: String::from_utf8_lossy(&out.stderr).trim().to_string(),
             });
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(out.stdout)
     }
 }
 

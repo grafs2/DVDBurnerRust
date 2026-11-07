@@ -341,6 +341,10 @@ body {
 .chip.pink { color: var(--neon-pink); }
 .chip.yellow { color: var(--sun-yellow); }
 .chip.green { color: var(--ok-green); }
+.chip.amber { color: var(--warn-amber); }
+.chip.red { color: var(--sun-red); }
+.chip.dim { color: var(--text-faint); }
+button.chip { background: none; cursor: pointer; }
 
 .dot {
   width: 8px;
@@ -499,3 +503,96 @@ body {
 .step.active { color: var(--neon-pink); }
 .step.active .text { color: var(--text-hi); }
 .step.active .icon { box-shadow: var(--glow-pink); }
+
+/* ==========================================================================
+   App states (GUI stage 2)
+   ========================================================================== */
+
+.btn:disabled,
+.btn:disabled:hover {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+.btn.small { padding: 6px 12px; font-size: 11px; letter-spacing: 0.12em; }
+
+.meter.over .fill {
+  background: linear-gradient(90deg, var(--sun-orange), var(--sun-red));
+  box-shadow: 0 0 14px rgba(255, 61, 110, 0.8);
+}
+.meter .fill { transition: width 0.35s ease; }
+
+/* Sortable track rows */
+.track {
+  grid-template-columns: 28px 88px 1fr auto auto 26px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.track:focus-visible { outline: 2px solid var(--sun-yellow); outline-offset: 2px; }
+.track.dragging {
+  cursor: grabbing;
+  border-color: var(--neon-pink);
+  background: rgba(255, 46, 151, 0.12);
+  box-shadow: var(--glow-pink);
+  position: relative;
+  z-index: 2;
+}
+.tracks.sorting .track:not(.dragging) { transition: transform 0.12s ease; }
+.track .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track > span:nth-child(3) { min-width: 0; }
+.track.error .meta { color: var(--sun-red); }
+.track.error .thumb { background: repeating-linear-gradient(45deg, #2a0b22 0 8px, #160616 8px 16px); }
+.track.pending .thumb,
+.thumb.loading {
+  background: linear-gradient(90deg, var(--night-700), var(--night-600), var(--night-700));
+  background-size: 200% 100%;
+  animation: loading 1.2s linear infinite;
+}
+@keyframes loading { to { background-position: -200% 0; } }
+.thumb img { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+.track .remove {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--text-faint);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.track .remove:hover { color: var(--sun-red); border-color: currentColor; }
+
+.empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  font-size: 14px;
+  padding: 24px;
+  text-align: center;
+}
+.quality-good { color: var(--neon-cyan); text-shadow: var(--glow-text-cyan); }
+.quality-ok { color: var(--warn-amber); }
+.quality-bad { color: var(--sun-red); }
+
+@media (prefers-reduced-motion: reduce) {
+  .track.pending .thumb, .thumb.loading { animation: none; }
+  .meter .fill { transition: none; }
+}
+
+[hidden] { display: none !important; }
+
+/* Neon scrollbars (WebView2 / Chromium) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--neon-pink), var(--neon-magenta));
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--neon-cyan); border-width: 2px; }
+::-webkit-scrollbar-button { display: none; height: 0; }

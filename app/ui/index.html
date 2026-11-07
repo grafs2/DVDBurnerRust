@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DVDBurner</title>
-  <!-- Mockup only: in the Tauri build these fonts are bundled locally
-       (theme.css falls back to Bahnschrift / Segoe UI without them). -->
+  <!-- TODO: bundle these fonts locally (theme.css falls back to
+       Bahnschrift / Segoe UI when offline). -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" />
@@ -38,6 +38,11 @@
     .now { display: grid; gap: 4px; }
     .now .title { color: var(--text-hi); font-weight: 600; font-size: 17px; }
     .actions { display: flex; gap: 12px; }
+    .sortbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sortbar .label { margin-right: 6px; }
+    .dropzone { cursor: pointer; }
+    .content.has-tracks .dropzone { padding: 12px; }
+    .content.has-tracks .dropzone span { display: none; }
     .btn-primary.big { padding: 16px 34px; font-size: 15px; }
     @media (max-width: 900px) {
       body { overflow: auto; }
@@ -63,10 +68,11 @@
       </div>
       <div class="drive">
         <span class="label">Laufwerk</span>
-        <select class="select" aria-label="Laufwerk">
-          <option>D:\ ThinkPad Ultraslim DVD</option>
+        <select class="select" id="drive" aria-label="Laufwerk">
+          <option>Suche Laufwerke …</option>
         </select>
-        <span class="chip green"><span class="dot"></span>DVD-R · leer · 4.7 GB</span>
+        <span class="chip dim" id="media"><span class="dot pulse"></span>…</span>
+        <button class="chip dim" id="tools" type="button" title="Externe Werkzeuge">Tools …</button>
       </div>
     </header>
 
@@ -74,50 +80,25 @@
       <section class="panel edge content">
         <div class="head">
           <div class="tabs" role="tablist" aria-label="Disc-Typ">
-            <button class="tab" role="tab" aria-selected="false">Daten</button>
-            <button class="tab" role="tab" aria-selected="true">Video-DVD</button>
-            <button class="tab" role="tab" aria-selected="false">Blu-ray</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="data">Daten</button>
+            <button class="tab" role="tab" aria-selected="true" data-tab="dvd">Video-DVD</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="bluray">Blu-ray</button>
           </div>
-          <span class="label">3 Titel · Autoplay · ohne Menü</span>
+          <div class="sortbar">
+            <span class="label" id="listinfo">Autoplay · ohne Menü</span>
+            <button class="btn small" id="sort-name" type="button" title="Nach Dateiname sortieren (Tag 2 vor Tag 10)">A–Z</button>
+            <button class="btn small" id="sort-date" type="button" title="Nach Aufnahmedatum sortieren">Datum</button>
+            <button class="btn small" id="clear" type="button" title="Alle Titel entfernen">Leeren</button>
+          </div>
         </div>
 
-        <div class="dropzone" id="drop">
+        <div class="dropzone" id="drop" role="button" tabindex="0">
           <strong>VIDEOS HIERHER ZIEHEN</strong>
-          <span>oder klicken zum Auswählen – MP4, MOV, MKV, AVI …</span>
+          <span>oder klicken zum Auswählen – MP4, MOV, MKV, AVI … auch ganze Ordner</span>
         </div>
 
-        <ol class="tracks scroll">
-          <li class="track">
-            <span class="no">01</span>
-            <span class="thumb"></span>
-            <span>
-              <div class="name">Ferien Tessin – Tag 1.mp4</div>
-              <div class="meta">1920×1080 · 29.97 fps · H.264 · Ton</div>
-            </span>
-            <span class="chip cyan">16:9</span>
-            <span class="dur">0:42:13</span>
-          </li>
-          <li class="track">
-            <span class="no">02</span>
-            <span class="thumb portrait"></span>
-            <span>
-              <div class="name">Lido Locarno (Handy).mov</div>
-              <div class="meta">1080×1920 · 30 fps · HEVC · ohne Ton → Stille ergänzt</div>
-            </span>
-            <span class="chip pink">Hochkant</span>
-            <span class="dur">0:03:47</span>
-          </li>
-          <li class="track">
-            <span class="no">03</span>
-            <span class="thumb classic"></span>
-            <span>
-              <div class="name">Hochzeit 1998 (digitalisiert).avi</div>
-              <div class="meta">720×576 · 25 fps · DV · Ton</div>
-            </span>
-            <span class="chip yellow">4:3</span>
-            <span class="dur">1:12:05</span>
-          </li>
-        </ol>
+        <ol class="tracks scroll" id="tracks" aria-label="Titel – ziehen zum Umsortieren, Alt+Pfeil verschiebt, Entf entfernt"></ol>
+        <div class="empty" id="soon" hidden></div>
       </section>
 
       <aside>
@@ -125,36 +106,47 @@
           <h2>Disc</h2>
           <label class="field">
             <span class="label">Titel</span>
-            <input class="input" value="Ferien 2025" />
+            <input class="input" id="title" value="" placeholder="z. B. Ferien 2025" maxlength="32" />
           </label>
           <div class="row2">
             <label class="field">
               <span class="label">Medium</span>
-              <select class="select"><option>DVD-5 · 4.7 GB</option><option>DVD-9 · 8.5 GB</option></select>
+              <select class="select" id="mediasize">
+                <option value="dvd5">DVD-5 · 4.7 GB</option>
+                <option value="dvd9">DVD-9 · 8.5 GB</option>
+              </select>
             </label>
             <label class="field">
               <span class="label">Format</span>
-              <select class="select"><option>Auto (16:9)</option><option>16:9</option><option>4:3</option></select>
+              <select class="select" id="aspect">
+                <option value="auto">Auto</option>
+                <option value="16:9">16:9</option>
+                <option value="4:3">4:3</option>
+              </select>
             </label>
           </div>
           <label class="field">
             <span class="label">Kapitel</span>
-            <select class="select"><option>alle 5 Minuten</option><option>alle 10 Minuten</option><option>keine</option></select>
+            <select class="select" id="chapters">
+              <option value="5">alle 5 Minuten</option>
+              <option value="10">alle 10 Minuten</option>
+              <option value="0">keine</option>
+            </select>
           </label>
         </section>
 
         <section class="panel">
           <div class="cap-head">
             <span class="label">Kapazität</span>
-            <span class="chip green">passt</span>
+            <span class="chip dim" id="fit">leer</span>
           </div>
-          <div class="cap-big">1:58:05 <span class="label">/ DVD-5</span></div>
-          <div class="meter" style="margin-top:10px" role="meter" aria-valuenow="93" aria-valuemin="0" aria-valuemax="100" aria-label="Belegung">
-            <div class="fill" style="width:93%"></div>
+          <div class="cap-big"><span id="total">0:00:00</span> <span class="label" id="capmedia">/ DVD-5</span></div>
+          <div class="meter" id="meter" style="margin-top:10px" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Belegung">
+            <div class="fill" id="meterfill" style="width:0%"></div>
           </div>
           <div class="cap-foot">
-            <span class="mono">4 940 kbit/s</span>
-            <span>Qualität: <span class="neon-cyan">gut</span></span>
+            <span class="mono" id="kbps">– kbit/s</span>
+            <span>Qualität: <span id="quality">–</span></span>
           </div>
         </section>
       </aside>
@@ -162,40 +154,21 @@
 
     <footer class="panel edge">
       <div class="now">
-        <span class="label">Läuft · Schritt 2 von 5</span>
-        <span class="title">Lido Locarno (Handy).mov → MPEG-2</span>
+        <span class="label" id="runlabel">Bereit</span>
+        <span class="title" id="runtitle">Videos hinzufügen, um zu beginnen</span>
         <div class="progress">
-          <div class="bar"><div class="fill" id="fill" style="width:62%"></div></div>
-          <span class="mono" id="pct" style="color:var(--text-dim)">62 % · noch 0:41</span>
+          <div class="bar"><div class="fill" id="fill" style="width:0%"></div></div>
+          <span class="mono" id="pct" style="color:var(--text-dim)">–</span>
         </div>
       </div>
-      <ol class="steps">
-        <li class="step done"><span class="icon">✓</span><span class="text">Titel 1 umwandeln</span><span class="mono">4:12</span></li>
-        <li class="step active"><span class="icon"><span class="dot pulse"></span></span><span class="text">Titel 2 umwandeln</span><span class="mono" id="steppct">62 %</span></li>
-        <li class="step"><span class="icon">3</span><span class="text">Titel 3 umwandeln · DVD-Struktur · Image</span><span class="mono"></span></li>
-      </ol>
+      <ol class="steps" id="steps"></ol>
       <div class="actions">
-        <button class="btn">Nur ISO</button>
-        <button class="btn btn-primary big">Brennen</button>
+        <button class="btn" id="btn-iso" disabled title="Kommt in Stufe 3">Nur ISO</button>
+        <button class="btn btn-primary big" id="btn-burn" disabled title="Kommt in Stufe 3">Brennen</button>
       </div>
     </footer>
   </div>
 
-  <script>
-    // Mockup interactions only.
-    document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(o => o.setAttribute('aria-selected', o === t));
-    }));
-    const drop = document.getElementById('drop');
-    ['dragenter', 'dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('dragover'); }));
-    ['dragleave', 'drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('dragover'); }));
-    let p = 62;
-    setInterval(() => {
-      p = p >= 100 ? 0 : p + 1;
-      document.getElementById('fill').style.width = p + '%';
-      document.getElementById('steppct').textContent = p + ' %';
-      document.getElementById('pct').textContent = p + ' % · noch 0:' + String(Math.max(0, Math.round((100 - p) * 0.66))).padStart(2, '0');
-    }, 400);
-  </script>
+  <script src="app.js"></script>
 </body>
 </html>

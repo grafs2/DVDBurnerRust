@@ -42,9 +42,11 @@ Bezug unter Windows (ohne Adminrechte):
 Cargo.toml                 Workspace
 crates/burner-core/        Bibliothek: Job-Modell, Pipeline, Tool-Erkennung, Burner-Backends
 crates/burner-cli/         CLI (`burner`) – erster Frontend, für Tests und Power-User
-app/ui/                    Web-Frontend der künftigen Tauri-GUI: theme.css ("Neon Horizon",
-                           Synthwave-Tokens + Komponenten) und index.html (Mockup).
-                           Vorschau: launch.json-Konfiguration "ui-mockup" (Port 8765)
+app/src-tauri/             Tauri-v2-GUI (Crate `burner-gui`, Binary `dvdburner`): dünne
+                           #[tauri::command]s über burner-core (Laufwerke, Tools, Analyse-Cache, DVD-Summary)
+app/ui/                    Statisches Frontend (kein Bundler): theme.css ("Neon Horizon"),
+                           index.html, app.js (window.__TAURI__, sonst Mock-Daten).
+                           Browser-Vorschau: launch.json-Konfiguration "ui-mockup" (Port 8765)
 docs/                      PRD, Architektur
 ```
 
@@ -57,6 +59,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 cargo run -p burner-cli -- doctor
 start.bat <args>                                          # = cargo run -q -p burner-cli -- <args>
+start-gui.bat                                             # = cargo run -q -p burner-gui (Tauri-Fenster)
 cargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
 cargo run -p burner-cli -- drives
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  C:\Bilder\2025
@@ -93,6 +96,29 @@ Rohlinge und ohne installierte Tools.
   DVD+R teils nur mit Booktype DVD-ROM. Manche BD-Player lesen kein BD-R LTH.
 - Kopierschutz (CSS/AACS) umgehen ist **nicht** Teil des Projekts.
 
+## Ziel: Microsoft Store
+
+Das Produkt soll später im **Microsoft Store** erscheinen. Bei allen Entscheidungen
+mitdenken:
+
+- **Externe Tools mitliefern**, nicht vom Nutzer installieren oder zur Laufzeit
+  herunterladen lassen (Store-Richtlinien; App muss nach Installation sofort laufen).
+  ffmpeg/ffprobe, dvdauthor (+DLLs), später tsMuxeR kommen als Sidecar/Ressource ins
+  Paket (Tauri `bundle.externalBin` bzw. `resources`, MSIX oder MSI/NSIS) und liegen
+  in `tools\` neben der Exe – dort sucht `Toolbox` bereits. Kein Code darf auf
+  winget/PATH als einzige Quelle angewiesen sein.
+- **Lizenzen:** Tools nur als separate Prozesse aufrufen, nie einlinken (bleibt
+  «Aggregation», eigene App-Lizenz frei wählbar). ffmpeg als **eigener LGPL-Build**
+  (für DVD reichen Decoder + MPEG-2- + AC3-Encoder; der winget-«Essentials»-Build ist
+  GPL). x264 (H.264-Encoding für Blu-ray) wäre GPL → bewusst entscheiden.
+  dvdauthor = GPL-2, tsMuxeR = Apache 2.0. Im Paket: Lizenztexte, verwendete
+  Versionen, Link/Angebot für den exakten Quellcode der GPL/LGPL-Tools
+  (`THIRD_PARTY_NOTICES`).
+- **Patente:** MPEG-2/AC3 frei. H.264/HEVC-Decoding bzw. H.264-Encoding vor einem
+  kostenpflichtigen Verkauf prüfen lassen.
+- Keine Adminrechte voraussetzen, keine Konsolenfenster (CREATE_NO_WINDOW), alle
+  Texte deutsch; Mehrsprachigkeit später möglich halten.
+
 ## Roadmap (Stand: Start)
 
 1. ✅ Projektgerüst, CLI, Tool-Erkennung, Dry-Run-Pipelines
@@ -106,6 +132,11 @@ Rohlinge und ohne installierte Tools.
    ffmpeg/dvdauthor und Player-Test offen
 4. 🟡 Bitrate-/Kapazitätsrechner + Validierung vor dem Brennen (DVD fertig, BD offen)
 5. ⬜ Blu-ray ohne Menü (tsMuxeR)
-6. ⬜ Tauri-GUI (Drag & Drop, Fortschritt, Laufwerkswahl)
+6. 🟡 Tauri-GUI: Stufe 1 ✅ (Gerüst, echte Laufwerke/Medium, Tool-Status); Stufe 2 ✅ Video-DVD
+   (Drag & Drop/Dateidialog/Programmargumente, ffprobe-Analyse + Vorschaubild, Umsortieren per
+   Ziehen/Alt+Pfeil, A–Z/Datum, Live-Kapazität); offen Stufe 3: ISO/Brennen mit Fortschritt + Daten-Tab.
+   Hinweis: Frontend wird beim Kompilieren eingebettet → nach UI-Änderungen neu bauen
 7. ⬜ Video-DVD mit einfachem Menü (dvdauthor + Hintergrundbild + Buttons)
 8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig
+9. ⬜ Paketierung für den Microsoft Store: LGPL-ffmpeg-Build, Tools als Sidecar,
+   THIRD_PARTY_NOTICES, Fonts lokal, Installer (MSIX/MSI), Signierung, Store-Eintrag

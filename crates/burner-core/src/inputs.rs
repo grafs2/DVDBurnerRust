@@ -72,6 +72,41 @@ pub fn expand(args: &[PathBuf], order: SortOrder) -> Result<Vec<PathBuf>> {
     })
 }
 
+/// File extensions treated as video when a folder is added.
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "mkv", "avi", "mts", "m2ts", "ts", "mpg", "mpeg", "vob", "wmv", "webm",
+    "3gp", "dv", "flv",
+];
+
+pub fn is_video_file(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
+}
+
+/// Paths dropped onto the GUI: files are kept as they are (in order),
+/// folders are replaced by the video files directly inside them, in natural
+/// name order.
+pub fn expand_dropped(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(p)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|f| f.is_file() && is_video_file(f))
+                .collect();
+            files.sort_by(|a, b| natural_cmp(&file_key(a), &file_key(b)));
+            out.extend(files);
+        } else {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
 /// Modification time of a file (`None` if unavailable).
 pub fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
@@ -125,6 +160,23 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_folder_yields_its_videos_in_natural_order() {
+        let dir = std::env::temp_dir().join(format!("burner-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for f in ["Tag 10.MP4", "Tag 2.mov", "notiz.txt", "sub/tief.mp4"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let single = PathBuf::from("C:/x/intro.mkv");
+        let got = expand_dropped(&[single.clone(), dir.clone()]);
+        assert_eq!(
+            got,
+            vec![single, dir.join("Tag 2.mov"), dir.join("Tag 10.MP4")]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn natural_order() {

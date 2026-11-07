@@ -23,7 +23,10 @@ pub enum Error {
     #[error("content does not fit: needs {needed_mb} MB, medium holds {capacity_mb} MB")]
     DoesNotFit { needed_mb: u64, capacity_mb: u64 },
 
-    #[error("{program} failed (exit code {code:?})\n{output}")]
+    #[error(
+        "{program} failed (exit code {})\n{output}",
+        code.map_or_else(|| "?".to_string(), |c| c.to_string())
+    )]
     CommandFailed {
         program: String,
         code: Option<i32>,

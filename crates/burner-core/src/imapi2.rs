@@ -31,7 +31,9 @@ use crate::job::MediaSize;
 use crate::pipeline::volume_label;
 use crate::{Error, Result};
 
-const CLIENT_NAME: &str = "DVDBurnerRust";
+mod audio;
+
+const CLIENT_NAME: &str = "DVDBurnie";
 const SECTOR: u64 = 2048;
 
 // IMAPI2 HRESULTs (imapi2error.h / imapi2fserror.h).
@@ -167,7 +169,7 @@ fn media_kind(t: IMAPI_MEDIA_PHYSICAL_TYPE) -> &'static str {
         IMAPI_MEDIA_TYPE_BDRE => "BD-RE",
         IMAPI_MEDIA_TYPE_HDDVDROM | IMAPI_MEDIA_TYPE_HDDVDR | IMAPI_MEDIA_TYPE_HDDVDRAM => "HD DVD",
         IMAPI_MEDIA_TYPE_DISK => "Disk",
-        _ => "unbekannt",
+        _ => "unknown",
     }
 }
 
@@ -354,6 +356,16 @@ impl Burner for Imapi2Burner {
             });
         }
         Ok(())
+    }
+
+    fn burn_audio(
+        &self,
+        drive: &DriveInfo,
+        disc: &crate::audio_cd::PreparedDisc,
+        opts: &BurnOptions,
+        on_progress: ProgressFn,
+    ) -> Result<Vec<String>> {
+        audio::burn_audio(drive, disc, opts, on_progress)
     }
 
     fn erase(&self, drive: &DriveInfo, full: bool) -> Result<()> {

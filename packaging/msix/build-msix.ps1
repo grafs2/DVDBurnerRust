@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-  Builds a signed test MSIX package of the DVDBurner GUI (backlog CHG-001).
+  Builds a signed test MSIX package of the DVDBurnie GUI (backlog CHG-001).
 
 .DESCRIPTION
   1. cargo build --release -p burner-gui (skip with -NoBuild)
-  2. Assembles target\msix\layout: dvdburner.exe, Assets, AppxManifest.xml,
+  2. Assembles target\msix\layout: dvdburnie.exe, Assets, AppxManifest.xml,
      LICENSE, THIRD_PARTY_NOTICES.md and tools\ - exactly the files listed in
      packaging\tools-manifest.json, each checked against its SHA256
-  3. makeappx pack -> target\msix\DVDBurner_<version>_x64.msix
+  3. makeappx pack -> target\msix\DVDBurnie_<version>_x64.msix
   4. Signs it with a self-signed test certificate. The certificate is created
      on first use (CurrentUser\My, no admin needed) and kept in
      packaging\msix\.cert\ (gitignored) so the test PC trusts it only once.
-  5. Copies everything needed for installation into target\msix\DVDBurner-Test\
+  5. Copies everything needed for installation into target\msix\DVDBurnie-Test\
      (msix, .cer, install-test.ps1, LIES-MICH.txt) - copy that folder to the
      test PC and run install-test.ps1 there as administrator.
 
@@ -45,13 +45,13 @@ function Find-SdkTool([string]$name) {
 
 # Self-signed code signing certificate; Subject must equal the manifest Publisher.
 function Get-TestCert {
-    $pfx = Join-Path $certDir 'DVDBurner-Test.pfx'
-    $cer = Join-Path $certDir 'DVDBurner-Test.cer'
+    $pfx = Join-Path $certDir 'DVDBurnie-Test.pfx'
+    $cer = Join-Path $certDir 'DVDBurnie-Test.cer'
     $pwdFile = Join-Path $certDir 'password.txt'
     if (-not (Test-Path $pfx)) {
         New-Item -ItemType Directory -Force $certDir | Out-Null
         $cert = New-SelfSignedCertificate -Type Custom -Subject $Subject -KeyUsage DigitalSignature `
-            -FriendlyName 'DVDBurner MSIX Test' -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -FriendlyName 'DVDBurnie MSIX Test' -CertStoreLocation 'Cert:\CurrentUser\My' `
             -NotAfter (Get-Date).AddYears(3) `
             -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
         $plain = [guid]::NewGuid().ToString('N')
@@ -73,7 +73,7 @@ if (-not $NoBuild) {
         if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
     } finally { Pop-Location }
 }
-$exe = Join-Path $root 'target\release\dvdburner.exe'
+$exe = Join-Path $root 'target\release\dvdburnie.exe'
 if (-not (Test-Path $exe)) { throw "$exe fehlt (ohne -NoBuild bauen)" }
 
 # --- layout
@@ -104,7 +104,7 @@ Copy-Item (Join-Path $root 'LICENSE') $layout
 Copy-Item (Join-Path $root 'app\ui\THIRD_PARTY_NOTICES.md') $layout
 
 # --- pack + sign
-$msix = Join-Path $out "DVDBurner_${Version}_x64.msix"
+$msix = Join-Path $out "DVDBurnie_${Version}_x64.msix"
 & (Find-SdkTool 'makeappx.exe') pack /o /d $layout /p $msix | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
 $cert = Get-TestCert
@@ -112,7 +112,7 @@ $cert = Get-TestCert
 if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
 
 # --- bundle for the test PC
-$bundle = Join-Path $out 'DVDBurner-Test'
+$bundle = Join-Path $out 'DVDBurnie-Test'
 if (Test-Path $bundle) { Remove-Item $bundle -Recurse -Force }
 New-Item -ItemType Directory -Force $bundle | Out-Null
 Copy-Item $msix, $cert.Cer, (Join-Path $here 'install-test.ps1'), (Join-Path $here 'LIES-MICH.txt') $bundle

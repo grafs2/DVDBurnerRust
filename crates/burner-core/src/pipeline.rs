@@ -227,7 +227,7 @@ impl<'a> Planner<'a> {
         let fonts = match menu::find_fonts(self.tools.local_dir.as_deref()) {
             Some(f) => f,
             None if self.dry_run => menu::FontSet::dummy(),
-            None => return Err(Error::ToolMissing("Schriftart (TTF) für das DVD-Menü")),
+            None => return Err(Error::ToolMissing("font (TTF) for the DVD menu")),
         };
         let theme = menu_theme::theme(&spec.theme);
         let dir = job.work_dir.join("menu");

@@ -1,5 +1,5 @@
 @echo off
-rem DVDBurnerRust starten.
+rem DVDBurnie starten.
 rem   start.bat                    -> App (GUI) starten, z. B. per Doppelklick
 rem   start.bat drives             -> Kommandozeile: alle Argumente gehen an `burner`
 rem   start.bat dvd --title Ferien -o ferien.iso "C:\Videos\*.mp4"
@@ -10,7 +10,7 @@ setlocal
 cd /d "%~dp0"
 
 if "%~1"=="" (
-    echo DVDBurner wird gestartet ...
+    echo DVDBurnie wird gestartet ...
     cargo run -q -p burner-gui
     if errorlevel 1 pause
     exit /b 0

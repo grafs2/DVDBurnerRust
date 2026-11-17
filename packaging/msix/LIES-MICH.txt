@@ -1,11 +1,11 @@
-DVDBurner - Testpaket (MSIX)
+DVDBurnie - Testpaket (MSIX)
 =============================
 
 Installieren
   1. Diesen Ordner auf den Test-PC kopieren (USB-Stick, Netzlaufwerk ...).
   2. Rechtsklick auf install-test.ps1 > "Mit PowerShell ausfuehren".
   3. Die Admin-Abfrage bestaetigen (nur fuer das Testzertifikat, einmal pro PC).
-  4. DVDBurner im Startmenue starten.
+  4. DVDBurnie im Startmenue starten.
 
 Neue Version
   Ordner ersetzen und install-test.ps1 erneut ausfuehren (aktualisiert die App).

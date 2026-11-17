@@ -41,16 +41,16 @@ manifest = {
                            'licenses/ffmpeg-gyan-README.txt'),
         },
         {
-            'name': 'dvdauthor, spumux', 'version': '0.7.2 (aus DVDStyler 3.2.1)',
+            'name': 'dvdauthor, spumux', 'version': '0.7.2 (from DVDStyler 3.2.1)',
             'license': 'GPL-2.0-or-later',
             'source': 'https://sourceforge.net/projects/dvdauthor/ , https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/',
             'origin': 'DVDStyler-3.2.1 installer, innoextract -I app\\bin',
             'files': files('dvdstyler/dvdauthor.exe', 'dvdstyler/spumux.exe', 'dvdstyler/fonts.conf'),
         },
         {
-            'name': 'Laufzeitbibliotheken von dvdauthor (fontconfig, FreeType, FriBidi, libiconv, liblzma, libpng, libxml2, zlib)',
-            'version': 'wie in DVDStyler 3.2.1',
-            'license': 'fontconfig: MIT-artig; FreeType: FTL; FriBidi: LGPL-2.1-or-later; libiconv: LGPL-2.1-or-later; '
+            'name': 'dvdauthor runtime libraries (fontconfig, FreeType, FriBidi, libiconv, liblzma, libpng, libxml2, zlib)',
+            'version': 'as in DVDStyler 3.2.1',
+            'license': 'fontconfig: MIT-style; FreeType: FTL; FriBidi: LGPL-2.1-or-later; libiconv: LGPL-2.1-or-later; '
                        'liblzma: 0BSD/public domain; libpng: libpng-2.0; libxml2: MIT; zlib: Zlib',
             'source': 'https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/',
             'origin': 'DVDStyler-3.2.1 installer, innoextract -I app\\bin',
@@ -64,7 +64,7 @@ manifest = {
         },
     ] + [
         {
-            'name': f'Font {name}', 'version': 'google/fonts (Stand 11.2026)', 'license': lic,
+            'name': f'Font {name}', 'version': 'google/fonts (as of 11.2026)', 'license': lic,
             'source': 'https://github.com/google/fonts',
             'origin': 'github.com/google/fonts',
             'files': files(f'fonts/{stem}-Regular.ttf',

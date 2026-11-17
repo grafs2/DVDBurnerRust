@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  MSIX manifest for DVDBurner (full-trust Win32 app with WebView2).
+  MSIX manifest for DVDBurnie (full-trust Win32 app with WebView2).
   build-msix.ps1 replaces __VERSION__ and __PUBLISHER__.
   For a local, unsigned test package the publisher must contain the
   "unsigned" OID; for the Store, Partner Center provides Name/Publisher.
@@ -12,14 +12,14 @@
   IgnorableNamespaces="uap rescap">
 
   <Identity
-    Name="DVDBurnerRust.DVDBurner"
+    Name="DVDBurnie.DVDBurnie"
     Publisher="__PUBLISHER__"
     Version="__VERSION__"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>DVDBurner</DisplayName>
-    <PublisherDisplayName>DVDBurnerRust</PublisherDisplayName>
+    <DisplayName>DVDBurnie</DisplayName>
+    <PublisherDisplayName>DVDBurnie</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -28,14 +28,14 @@
   </Dependencies>
 
   <Resources>
-    <Resource Language="de-CH" />
+    <Resource Language="en-us" />
   </Resources>
 
   <Applications>
-    <Application Id="DVDBurner" Executable="dvdburner.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="DVDBurnie" Executable="dvdburnie.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="DVDBurner"
-        Description="Daten-Discs, Video-DVDs und Blu-rays erstellen und brennen"
+        DisplayName="DVDBurnie"
+        Description="Create and burn data discs, video DVDs and Blu-rays"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

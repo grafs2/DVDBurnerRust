@@ -1,12 +1,15 @@
-# DVDBurnerRust – Projektkontext für Claude Code
+# DVDBurnie (Repo DVDBurnerRust) – Projektkontext für Claude Code
 
 Privates Hobbyprojekt: eigene Brennsoftware in Rust für
 1. **Daten-Discs** (CD/DVD/BD, ISO 9660 + Joliet bzw. UDF)
 2. **Video-DVDs**, die im normalen TV-DVD-Player laufen (DVD-Video, `VIDEO_TS`)
 3. **Blu-ray-Video-Discs** für Standalone-BD-Player (`BDMV`, unverschlüsselt)
+4. **Audio-CDs** (CD-DA) für normale CD-Player, mit CD-Text, ISRC, UPC/EAN
 
 Ausführliche Anforderungen: `docs/PRD.md`. Architektur: `docs/architecture.md`.
 Kommunikationssprache mit dem Nutzer: **Deutsch** (Schweizer Schreibweise, kein ß).
+**App-Sprache: Englisch** (internationaler Markt, Entscheid 08.11.2026) – alle Texte in der
+Oberfläche, Fehlermeldungen, CLI-Ausgaben und DVD-Menüs (z. B. «Play all») sind englisch.
 Code, Identifier, Commit-Messages: Englisch.
 
 ## Leitprinzip
@@ -49,7 +52,7 @@ Bezug unter Windows (ohne Adminrechte):
 Cargo.toml                 Workspace
 crates/burner-core/        Bibliothek: Job-Modell, Pipeline, Tool-Erkennung, Burner-Backends
 crates/burner-cli/         CLI (`burner`) – erster Frontend, für Tests und Power-User
-app/src-tauri/             Tauri-v2-GUI (Crate `burner-gui`, Binary `dvdburner`): dünne
+app/src-tauri/             Tauri-v2-GUI (Crate `burner-gui`, Binary `dvdburnie`): dünne
                            #[tauri::command]s über burner-core (Laufwerke, Tools, Analyse-Cache, DVD-Summary)
 app/ui/                    Statisches Frontend (kein Bundler): theme.css ("Neon Horizon"),
                            index.html, app.js (window.__TAURI__, sonst Mock-Daten).
@@ -68,7 +71,7 @@ cargo run -p burner-cli -- doctor
 start.bat                                                 # ohne Argumente: App (GUI) starten
 start.bat <args>                                          # = cargo run -q -p burner-cli -- <args>
 start-gui.bat                                             # = cargo run -q -p burner-gui (Tauri-Fenster)
-powershell -ExecutionPolicy Bypass -File packaging\msixuild-msix.ps1   # signiertes Test-MSIX → target\msix\DVDBurner-Test\ncargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
+powershell -ExecutionPolicy Bypass -File packaging\msixuild-msix.ps1   # signiertes Test-MSIX → target\msix\DVDBurnie-Test\ncargo run -p burner-cli -- dvd --sort date -o f.iso intro.mp4 "C:\Videos\Tag*.mp4"   # Platzhalter, Sortierung name|date
 cargo run -p burner-cli -- drives
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  C:\Bilder\2025
 cargo run -p burner-cli -- data   --label FOTOS   --out fotos.iso  --burn D: --verify C:\Bilder\2025
@@ -80,6 +83,8 @@ cargo run -p burner-cli -- bluray --title Ferien --media bd25 --chapters 5 -o f.
 cargo run -p burner-cli -- dvd --title Ferien --menu-theme vhs [--menu-bg foto.jpg] -o f.iso a.mp4 b.mp4   # mit Menü
 cargo run -p burner-cli -- menu-preview --list                      # Designs auflisten
 cargo run -p burner-cli -- menu-preview --title Ferien -o out a.mp4  # menu_<id>.png je Design
+cargo run -p burner-cli -- audio --upc 4006381333931 --pause 0 -o album.cue C:\Musik\Album   # BIN/CUE + .cdt
+cargo run -p burner-cli -- audio --title "Mix" --performer "Various" --burn E: a.mp3 b.flac   # Audio-CD brennen
 ```
 
 `--dry-run` gibt nur die geplanten externen Befehle aus – ideal zum Testen ohne
@@ -131,7 +136,7 @@ mitdenken:
 - **Patente:** MPEG-2/AC3 frei. H.264/HEVC-Decoding bzw. H.264-Encoding vor einem
   kostenpflichtigen Verkauf prüfen lassen.
 - Keine Adminrechte voraussetzen, keine Konsolenfenster (CREATE_NO_WINDOW), alle
-  Texte deutsch; Mehrsprachigkeit später möglich halten.
+  Texte englisch (Zahlen/Datum im Format der Systemsprache); Mehrsprachigkeit später möglich halten.
 
 ## Roadmap (Stand: Start)
 
@@ -156,7 +161,7 @@ mitdenken:
    ffprobe-Analyse + Vorschaubild, Umsortieren, Live-Kapazität); Daten-Tab (Dateien/Ordner,
    Grösse); «Nur ISO» (Speichern-Dialog) und «Brennen» (Bestätigungsdialog) mit Schritt-
    Fortschritt, Restzeit und Abbrechen (ausser während des Brennens). Jobs laufen in
-   `app/src-tauri/src/job.rs`, Arbeitsordner `%TEMP%\DVDBurner\job-*` wird immer entfernt.
+   `app/src-tauri/src/job.rs`, Arbeitsordner `%TEMP%\DVDBurnie\job-*` wird immer entfernt.
    ISO-Lauf + Abbrechen in der echten App getestet; **Video-DVD aus der installierten
    MSIX-App auf Rohling gebrannt und am TV abgespielt** (privater PC, 07.11.2026). Layout
    passt sich dem Fenster an (min. 900×560, nie Seiten-Scrollen; zu kleiner Bildschirm →
@@ -176,10 +181,23 @@ mitdenken:
    Foto, Titelnamen), Design-Galerie; Titel umbenennen auch direkt in der Liste (✎,
    Doppelklick, F2) → `JobRequest.names`; «Prüfen» ist jetzt im Brenn-Bestätigungsdialog.
    Brenn-Musik (backlog CHG-008): Mini-Player im Header (▶ ■ ⏭, Laufschrift, Equalizer via
-   Web Audio), Lieder in `app/ui/mp3/` (eingebettet), startet zufällig beim Brennen und
-   blendet am Jobende aus; nicht bei «Nur ISO»/Löschen. ISO mit Menü per CLI
+   Web Audio), Lieder in `app/ui/mp3/` (eingebettet; Playlist = alle .mp3 dort, `build.rs` liest den Ordner), startet zufällig beim Brennen und
+   blendet am Jobende aus; nicht bei «Nur ISO»/Löschen – beim echten Brennen getestet ✅. ISO mit Menü per CLI
    und GUI erzeugt und Menübild geprüft; **Navigation im Player/VLC noch nicht getestet**.
 8. ⬜ (Optional) Blu-ray-Menüs – bewusst zurückgestellt, sehr aufwändig
+10. 🟡 Audio-CD: `audio_cd.rs` (ffprobe-Tags → Titel/Interpret/Album/ISRC, ffmpeg → PCM 44,1 kHz/16 bit,
+   Sektor-Layout: Standard 2-s-Pausen oder lückenlos/eigene Pausen als Stille am Ende des Vortitels,
+   Rote-Buch-Grenzen 99 Titel / min. 4 s / 74 bzw. 80 min, BIN/CUE-Export mit CATALOG/ISRC/FLAGS/INDEX 00
+   + binärer CD-Text-Datei `.cdt`) und `cdtext.rs` (CD-Text-Packs mit CRC, Grösseninfo, Genre-Codes).
+   Brennen unter Windows: `imapi2/audio.rs` – DAO via `IRawCDImageCreator` + `IDiscFormat2RawCD`
+   (MCN, ISRC, Kopier-/Pre-Emphasis-Flag, `DisableGaplessAudio` = TRUE heisst lückenlos!),
+   CD-Text wird beim Lesen des IMAPI-Rohimages (P-W roh, 2448 Byte/Sektor) in die R-W-Bits der
+   Lead-in-Sektoren geschrieben; Fallback TAO (`IDiscFormat2TrackAtOnce`, 2-s-Pausen, ohne CD-Text).
+   GUI: Tab «Audio CD» (Drag & Drop, Umsortieren, Titel-Dialog ✎/Doppelklick/Enter, Album-Dialog,
+   Pausen, CD-Text an/aus, «Save BIN/CUE», ▶/■ zum Reinhören je Titel über den Header-Player –
+   Chromium-taugliche Formate direkt per Asset-Protokoll (Scope nur für freigegebene Dateien),
+   WMA/AIFF/ALAC … via ffmpeg als WAV in `%TEMP%\DVDBurnie\listen-<pid>`). CLI + GUI-BIN/CUE getestet;
+   **Brennen auf CD-R und Anzeige des CD-Texts im Player noch nicht getestet**
 9. 🟡 Paketierung für den Microsoft Store (Details: `backlog/`): MSIX mit Tools aus dem
    Manifest ✅, GPL-Entscheid ✅, Notices + «Über»-Dialog ✅, Schriften lokal ✅;
    offen: Quellcode-Angebot/Kontakt, Store-Eintrag (CHG-006), Partner Center (CHG-007)

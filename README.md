@@ -1,4 +1,4 @@
-# DVDBurnerRust
+# DVDBurnie (Repo DVDBurnerRust)
 
 Brennsoftware in Rust für Daten-Discs, Video-DVDs (TV-Player) und Blu-rays.
 Orchestriert ffmpeg, dvdauthor, tsMuxeR und IMAPI2/xorriso.

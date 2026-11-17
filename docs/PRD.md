@@ -1,4 +1,4 @@
-# PRD – DVDBurnerRust
+# PRD – DVDBurnie (Repo DVDBurnerRust)
 
 ## Problem
 
@@ -21,7 +21,7 @@ Daten-Discs (Backups, Fotos) gebrannt werden können.
 - Kopieren kommerzieller, kopiergeschützter Discs (CSS/AACS).
 - Eigener SCSI/MMC-Treiber, eigener Encoder, eigener Muxer.
 - Interaktive Blu-ray-Menüs (HDMV/BD-J) in v1.
-- Audio-CDs, Mehrsitzungs-Discs (später eventuell).
+- Mehrsitzungs-Discs, Enhanced-CDs (Audio + Daten) (später eventuell).
 
 ## Zielgruppe
 
@@ -34,6 +34,8 @@ unter Windows mit externem USB-DVD/BD-Brenner.
 2. **Video-DVD:** 1–n Videos wählen → Titel → DVD-5/DVD-9 → automatische
    Umwandlung → ISO → brennen. Disc startet im Player automatisch.
 3. **Blu-ray:** wie Video-DVD, aber 1080p, BD-25/50.
+3b. **Audio-CD:** Musikdateien (MP3, FLAC, WAV, M4A …) wählen → Reihenfolge festlegen →
+   Titel/Interpret usw. (aus den Tags vorbelegt) pflegen → CD-R brennen oder BIN/CUE speichern.
 4. **Nur Image:** Statt zu brennen ein ISO erzeugen (zum Testen in VLC oder
    für späteres Brennen).
 5. **Doctor:** Prüfen, ob alle benötigten Tools und ein Brenner verfügbar sind.
@@ -55,6 +57,9 @@ unter Windows mit externem USB-DVD/BD-Brenner.
 | F11 | Einfaches DVD-Menü (Hintergrundbild, ein Button pro Titel) | Could |
 | F12 | NTSC-Option | Could |
 | F13 | DVD-RW / BD-RE löschen | Could |
+| F14 | Audio-CD (CD-DA) aus beliebigen Audiodateien: Reihenfolge, Pausen (2 s / lückenlos / je Titel), max. 99 Titel, 74/80 min | Should |
+| F15 | Audio-CD-Metadaten: CD-Text (Album + Titel: Titel, Interpret, Songwriter, Komponist, Arrangeur, Nachricht; Genre, Katalognr.), UPC/EAN (MCN), ISRC je Titel, Kopier- und Pre-Emphasis-Flag | Should |
+| F16 | Audio-CD als BIN/CUE (+ CD-Text-Datei) speichern | Could |
 
 ## Nicht-funktionale Anforderungen
 

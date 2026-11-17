@@ -40,10 +40,10 @@ pub fn dvd_min_size_bytes(total_seconds: f64) -> u64 {
 /// Expected picture quality for a DVD video bitrate (German UI text).
 pub fn dvd_quality_hint(video_kbps: u32) -> &'static str {
     match video_kbps {
-        6_000.. => "sehr gut",
-        4_500..=5_999 => "gut",
-        3_000..=4_499 => "mittel – bei viel Bewegung Artefakte möglich",
-        _ => "mässig – DVD-9 oder zwei Discs empfohlen",
+        6_000.. => "very good",
+        4_500..=5_999 => "good",
+        3_000..=4_499 => "fair – artefacts possible with a lot of motion",
+        _ => "poor – DVD-9 or two discs recommended",
     }
 }
 
@@ -76,10 +76,10 @@ pub fn bluray_video_bitrate_kbps(total_seconds: f64, media: MediaSize) -> Option
 /// Expected picture quality for a Blu-ray video bitrate (German UI text).
 pub fn bluray_quality_hint(video_kbps: u32) -> &'static str {
     match video_kbps {
-        14_000.. => "sehr gut",
-        9_000..=13_999 => "gut",
-        6_000..=8_999 => "mittel – bei viel Bewegung Artefakte möglich",
-        _ => "mässig – BD-50 oder zwei Discs empfohlen",
+        14_000.. => "very good",
+        9_000..=13_999 => "good",
+        6_000..=8_999 => "fair – artefacts possible with a lot of motion",
+        _ => "poor – BD-50 or two discs recommended",
     }
 }
 
@@ -96,7 +96,7 @@ pub fn bluray_estimate(total_s: f64, media: MediaSize) -> DvdEstimate {
             let kbps = (BD_MIN_VIDEO_KBPS + BD_AUDIO_KBPS) as f64;
             (
                 total_s * kbps * 1000.0 / 8.0 / (1.0 - BD_OVERHEAD) / cap,
-                "passt nicht",
+                "does not fit",
             )
         }
     };
@@ -134,7 +134,7 @@ pub fn dvd_estimate(total_s: f64, media: MediaSize) -> DvdEstimate {
             let bytes = total_s * (v + DVD_AUDIO_KBPS) as f64 * 1000.0 / 8.0 / (1.0 - OVERHEAD);
             (bytes / cap, dvd_quality_hint(v))
         }
-        None => (dvd_min_size_bytes(total_s) as f64 / cap, "passt nicht"),
+        None => (dvd_min_size_bytes(total_s) as f64 / cap, "does not fit"),
     };
     DvdEstimate {
         total_s,
@@ -180,7 +180,7 @@ mod tests {
         assert!(e.used_fraction > 0.95 && e.used_fraction <= 1.0, "{e:?}");
         let short = dvd_estimate(600.0, MediaSize::Dvd5);
         assert!(short.used_fraction < 0.2);
-        assert_eq!(short.quality, "sehr gut");
+        assert_eq!(short.quality, "very good");
         let long = dvd_estimate(8.0 * 3600.0, MediaSize::Dvd5);
         assert!(!long.fits() && long.used_fraction > 1.0);
     }

@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use crate::audio_cd::PreparedDisc;
 use crate::Result;
 
 /// An optical drive as reported by the backend.
@@ -41,20 +42,20 @@ pub struct MediaInfo {
 }
 
 impl MediaInfo {
-    /// Short status for display, e.g. `leer` / `beschrieben` / `nicht unterstützt`.
+    /// Short status for display, e.g. `blank` / `written` / `not supported`.
     pub fn status_text(&self) -> &'static str {
         if !self.supported {
-            "nicht unterstützt"
+            "not supported"
         } else if self.write_protected {
-            "schreibgeschützt"
+            "write-protected"
         } else if self.blank {
-            "leer"
+            "blank"
         } else if self.overwritable {
-            "überschreibbar"
+            "overwritable"
         } else if self.appendable {
-            "teilweise beschrieben"
+            "partially written"
         } else {
-            "beschrieben"
+            "written"
         }
     }
 }
@@ -81,17 +82,17 @@ pub enum BurnPhase {
 }
 
 impl BurnPhase {
-    /// German UI text.
+    /// UI text.
     pub fn label(self) -> &'static str {
         match self {
-            BurnPhase::ValidatingMedia => "Medium prüfen",
-            BurnPhase::FormattingMedia => "Medium formatieren",
-            BurnPhase::InitializingHardware => "Laufwerk vorbereiten",
-            BurnPhase::CalibratingPower => "Laser kalibrieren",
-            BurnPhase::Writing => "Schreiben",
-            BurnPhase::Finalizing => "Disc abschliessen",
-            BurnPhase::Verifying => "Verifizieren",
-            BurnPhase::Completed => "Fertig",
+            BurnPhase::ValidatingMedia => "Checking disc",
+            BurnPhase::FormattingMedia => "Formatting disc",
+            BurnPhase::InitializingHardware => "Preparing drive",
+            BurnPhase::CalibratingPower => "Calibrating laser",
+            BurnPhase::Writing => "Writing",
+            BurnPhase::Finalizing => "Finalizing disc",
+            BurnPhase::Verifying => "Verifying",
+            BurnPhase::Completed => "Done",
         }
     }
 }
@@ -120,6 +121,23 @@ pub trait Burner {
     ) -> Result<()>;
     /// Erase a rewritable medium (quick erase unless `full`).
     fn erase(&self, drive: &DriveInfo, full: bool) -> Result<()>;
+
+    /// Write an audio CD (blank CD-R/RW, disc-at-once where possible).
+    /// Returns what could not be written (e.g. CD-Text on drives without
+    /// raw writing) as notes for the user.
+    fn burn_audio(
+        &self,
+        drive: &DriveInfo,
+        disc: &PreparedDisc,
+        opts: &BurnOptions,
+        on_progress: ProgressFn,
+    ) -> Result<Vec<String>> {
+        let _ = (drive, disc, opts, on_progress);
+        // Linux/macOS: cdrdao (TOC file with CD_TEXT) would be the tool here.
+        Err(crate::Error::NotImplemented(
+            "audio CD burning on this platform",
+        ))
+    }
 }
 
 /// Returns the default backend for the current platform.

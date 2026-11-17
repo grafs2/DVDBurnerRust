@@ -1,12 +1,14 @@
-//! Core library for DVDBurnerRust.
+//! Core library for DVDBurnie.
 //!
 //! The library never spawns processes directly from business logic. Pipelines
 //! produce [`command::PlannedCommand`]s which a [`runner::Runner`] executes (or
 //! prints, in dry-run mode).
 
+pub mod audio_cd;
 pub mod bluray;
 pub mod burn;
 pub mod capacity;
+pub mod cdtext;
 pub mod command;
 pub mod disk;
 pub mod error;

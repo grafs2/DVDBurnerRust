@@ -67,7 +67,7 @@ impl Bar {
         }
         let elapsed = self.start.elapsed().as_secs_f64();
         let rest = elapsed / fraction * (1.0 - fraction);
-        format!("noch {}", mmss(rest as u64))
+        format!("{} left", mmss(rest as u64))
     }
 
     pub fn finish(&mut self) {

@@ -28,7 +28,7 @@
     },
     {
       "name": "dvdauthor, spumux",
-      "version": "0.7.2 (aus DVDStyler 3.2.1)",
+      "version": "0.7.2 (from DVDStyler 3.2.1)",
       "license": "GPL-2.0-or-later",
       "source": "https://sourceforge.net/projects/dvdauthor/ , https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/",
       "origin": "DVDStyler-3.2.1 installer, innoextract -I app\\bin",
@@ -48,9 +48,9 @@
       ]
     },
     {
-      "name": "Laufzeitbibliotheken von dvdauthor (fontconfig, FreeType, FriBidi, libiconv, liblzma, libpng, libxml2, zlib)",
-      "version": "wie in DVDStyler 3.2.1",
-      "license": "fontconfig: MIT-artig; FreeType: FTL; FriBidi: LGPL-2.1-or-later; libiconv: LGPL-2.1-or-later; liblzma: 0BSD/public domain; libpng: libpng-2.0; libxml2: MIT; zlib: Zlib",
+      "name": "dvdauthor runtime libraries (fontconfig, FreeType, FriBidi, libiconv, liblzma, libpng, libxml2, zlib)",
+      "version": "as in DVDStyler 3.2.1",
+      "license": "fontconfig: MIT-style; FreeType: FTL; FriBidi: LGPL-2.1-or-later; libiconv: LGPL-2.1-or-later; liblzma: 0BSD/public domain; libpng: libpng-2.0; libxml2: MIT; zlib: Zlib",
       "source": "https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/",
       "origin": "DVDStyler-3.2.1 installer, innoextract -I app\\bin",
       "files": [
@@ -103,7 +103,7 @@
     },
     {
       "name": "Font Press Start 2P",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -120,7 +120,7 @@
     },
     {
       "name": "Font VT323",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -137,7 +137,7 @@
     },
     {
       "name": "Font Monoton",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -154,7 +154,7 @@
     },
     {
       "name": "Font Audiowide",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -171,7 +171,7 @@
     },
     {
       "name": "Font Bungee",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -188,7 +188,7 @@
     },
     {
       "name": "Font Russo One",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -205,7 +205,7 @@
     },
     {
       "name": "Font Bangers",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -222,7 +222,7 @@
     },
     {
       "name": "Font Share Tech Mono",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -239,7 +239,7 @@
     },
     {
       "name": "Font Righteous",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "OFL-1.1",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -256,7 +256,7 @@
     },
     {
       "name": "Font Yellowtail",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "Apache-2.0",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",
@@ -273,7 +273,7 @@
     },
     {
       "name": "Font Permanent Marker",
-      "version": "google/fonts (Stand 11.2026)",
+      "version": "google/fonts (as of 11.2026)",
       "license": "Apache-2.0",
       "source": "https://github.com/google/fonts",
       "origin": "github.com/google/fonts",

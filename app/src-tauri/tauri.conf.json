@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DVDBurner",
+  "productName": "DVDBurnie",
   "version": "0.1.0",
-  "identifier": "ch.dvdburnerrust.app",
+  "identifier": "ch.dvdburnie.app",
   "build": {
     "frontendDist": "../ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "DVDBurner",
+        "title": "DVDBurnie",
         "width": 1280,
         "height": 820,
         "minWidth": 900,
@@ -20,7 +20,8 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": { "enable": true, "scope": [] }
     }
   },
   "bundle": {

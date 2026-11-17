@@ -2,7 +2,7 @@
 
 Pro Change eine Datei (`CHG-xxx-*.md`). Status: ⬜ offen · 🟡 in Arbeit · ✅ erledigt · ⏸ zurückgestellt
 
-Ziel der Changes 001–007: DVDBurner im **Microsoft Store** veröffentlichen
+Ziel der Changes 001–007: DVDBurnie im **Microsoft Store** veröffentlichen
 (siehe auch CLAUDE.md, Abschnitt «Ziel: Microsoft Store», Roadmap 9).
 
 | ID | Change | Status | Abhängig von |
@@ -14,7 +14,7 @@ Ziel der Changes 001–007: DVDBurner im **Microsoft Store** veröffentlichen
 | [CHG-005](CHG-005-lizenzen-notices.md) | THIRD_PARTY_NOTICES, Quellcode-Angebot, eigene Lizenz, Patentprüfung | 🟡 | 002, 003 |
 | [CHG-006](CHG-006-datenschutz-store-eintrag.md) | Datenschutzseite und Store-Eintrag (Texte, Screenshots, Icons, IARC) | ⬜ | – |
 | [CHG-007](CHG-007-partner-center-einreichen.md) | Partner-Center-Konto, Namen reservieren, WACK, Einreichen | ⬜ | 004, 005, 006 |
-| [CHG-008](CHG-008-brenn-musik-miniplayer.md) | Hintergrundmusik beim Brennen + Mini-Player mit Equalizer im Header | 🟡 | – |
+| [CHG-008](CHG-008-brenn-musik-miniplayer.md) | Hintergrundmusik beim Brennen + Mini-Player mit Equalizer im Header | ✅ | – |
 
 ## Empfohlene Reihenfolge
 

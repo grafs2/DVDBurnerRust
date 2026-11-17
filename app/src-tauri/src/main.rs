@@ -1,4 +1,4 @@
-//! DVDBurner desktop GUI (Tauri v2).
+//! DVDBurnie desktop GUI (Tauri v2).
 //!
 //! The web frontend lives in `app/ui` (static files, no bundler). This crate
 //! only exposes thin `#[tauri::command]`s on top of `burner-core`; all business
@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use burner_core::audio_cd::{self, AudioInfo};
 use burner_core::burn::{default_burner, DriveInfo, MediaInfo};
 use burner_core::job::AspectRatio;
 use burner_core::probe::{self, VideoInfo};
@@ -152,6 +153,8 @@ fn doctor() -> Vec<ToolDto> {
 #[derive(Default)]
 struct AppState {
     videos: Arc<Mutex<HashMap<PathBuf, VideoInfo>>>,
+    /// Analysed audio files (audio CD tab).
+    audio: Arc<Mutex<HashMap<PathBuf, AudioInfo>>>,
     /// Cancel flag of the running job (`None` = idle).
     job: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
@@ -223,7 +226,7 @@ async fn pick_videos(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Videos auswählen")
+            .set_title("Select videos")
             .add_filter("Videos", inputs::VIDEO_EXTENSIONS)
             .blocking_pick_files()
             .unwrap_or_default()
@@ -267,13 +270,13 @@ async fn analyze_video(
     Ok(dto)
 }
 
-/// Short German message for a track that cannot be used.
+/// Short message for a track that cannot be used.
 fn analyze_error_text(e: &burner_core::Error) -> String {
     use burner_core::Error as E;
     match e {
-        E::InputMissing(_) => "Datei nicht gefunden".into(),
-        E::NotAVideo(_) => "Keine Videospur gefunden".into(),
-        E::ToolMissing(t) => format!("{t} fehlt – siehe Tool-Status oben rechts"),
+        E::InputMissing(_) => "File not found".into(),
+        E::NotAVideo(_) => "No video track found".into(),
+        E::ToolMissing(t) => format!("{t} is missing – see tool status at the top right"),
         E::CommandFailed { output, .. } => {
             // ffprobe prints "<path>: <reason>"; keep only the reason.
             let reason = output
@@ -281,8 +284,8 @@ fn analyze_error_text(e: &burner_core::Error) -> String {
                 .last()
                 .map(|l| l.rsplit(": ").next().unwrap_or(l).trim())
                 .filter(|r| !r.is_empty())
-                .unwrap_or("unbekannter Fehler");
-            format!("Nicht lesbar – {reason}")
+                .unwrap_or("unknown error");
+            format!("Cannot be read – {reason}")
         }
         other => other
             .to_string()
@@ -302,7 +305,7 @@ async fn thumbnail(path: String, state: tauri::State<'_, AppState>) -> Result<St
         .unwrap()
         .get(&PathBuf::from(&path))
         .cloned()
-        .ok_or("Video nicht analysiert")?;
+        .ok_or("Video not analysed")?;
     let jpeg =
         blocking(move || probe::thumbnail(&Toolbox::new(tools_dir()), &info, 176, 100)).await?;
     Ok(format!("data:image/jpeg;base64,{}", BASE64.encode(jpeg)))
@@ -317,6 +320,16 @@ struct ThemeDto {
 }
 
 /// Available DVD menu designs.
+mod songs {
+    include!(concat!(env!("OUT_DIR"), "/songs.rs"));
+}
+
+/// File names of the burn music (`app/ui/mp3/`, collected at build time).
+#[tauri::command]
+fn songs() -> Vec<&'static str> {
+    songs::SONGS.to_vec()
+}
+
 #[tauri::command]
 fn menu_themes() -> Vec<ThemeDto> {
     menu_theme::THEMES
@@ -364,10 +377,10 @@ async fn menu_preview(
         let tb = Toolbox::new(tools_dir());
         let ffmpeg = tb.resolve(Tool::Ffmpeg, false)?;
         let fonts = menu::find_fonts(tb.local_dir.as_deref())
-            .ok_or(burner_core::Error::ToolMissing("Schriftart (TTF)"))?;
+            .ok_or(burner_core::Error::ToolMissing("font (TTF)"))?;
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir()
-            .join("DVDBurner")
+            .join("DVDBurnie")
             .join(format!("preview-{}-{n}", std::process::id()));
         let (files, cmd) = menu::plan_preview(
             &ffmpeg,
@@ -523,12 +536,12 @@ async fn pick_files(
         let mut d = app.dialog().file();
         if let Some(ext) = &extensions {
             let ext: Vec<&str> = ext.iter().map(String::as_str).collect();
-            d = d.add_filter("Dateien", &ext);
+            d = d.add_filter("Files", &ext);
         }
         let picked = if folders {
-            d.set_title("Ordner auswählen").blocking_pick_folders()
+            d.set_title("Select folders").blocking_pick_folders()
         } else {
-            d.set_title("Dateien auswählen").blocking_pick_files()
+            d.set_title("Select files").blocking_pick_files()
         };
         picked
             .unwrap_or_default()
@@ -536,6 +549,189 @@ async fn pick_files(
             .filter_map(|f| f.into_path().ok())
             .map(|p| p.display().to_string())
             .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+// --------------------------------------------------------------- audio CD
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioDto {
+    path: String,
+    name: String,
+    duration_s: f64,
+    codec: String,
+    sample_rate: u32,
+    channels: u32,
+    /// Track title suggestion (tag, else file name).
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    composer: String,
+    genre: String,
+    /// Normalised ISRC from the tags, or empty.
+    isrc: String,
+    track_no: Option<u32>,
+}
+
+impl From<&AudioInfo> for AudioDto {
+    fn from(a: &AudioInfo) -> Self {
+        AudioDto {
+            path: a.path.display().to_string(),
+            name: a
+                .path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            duration_s: a.duration_s,
+            codec: a.codec.clone(),
+            sample_rate: a.sample_rate,
+            channels: a.channels,
+            title: a.display_title(),
+            artist: a.artist.clone(),
+            album: a.album.clone(),
+            album_artist: a.album_artist.clone(),
+            composer: a.composer.clone(),
+            genre: a.genre.clone(),
+            isrc: audio_cd::normalize_isrc(&a.isrc).unwrap_or_default(),
+            track_no: a.track_no,
+        }
+    }
+}
+
+/// Dropped/picked paths → audio files (folders are replaced by their audio files).
+#[tauri::command]
+fn expand_audio_inputs(paths: Vec<String>) -> Vec<String> {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    inputs::expand_dropped_with(&paths, audio_cd::is_audio_file)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tauri::command]
+fn audio_extensions() -> Vec<&'static str> {
+    audio_cd::AUDIO_EXTENSIONS.to_vec()
+}
+
+#[tauri::command]
+async fn analyze_audio(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<AudioDto, String> {
+    let cache = state.audio.clone();
+    let path = PathBuf::from(path);
+    if let Some(a) = cache.lock().unwrap().get(&path) {
+        return Ok(AudioDto::from(a));
+    }
+    let info = blocking(move || audio_cd::analyze(&Toolbox::new(tools_dir()), &path))
+        .await
+        .map_err(|e| {
+            if e.contains("no audio stream") {
+                "No audio track found".to_string()
+            } else {
+                e
+            }
+        })?;
+    let dto = AudioDto::from(&info);
+    cache.lock().unwrap().insert(info.path.clone(), info);
+    Ok(dto)
+}
+
+/// Folder for converted preview files (`%TEMP%\DVDBurnie\listen-<pid>`).
+fn listen_dir() -> PathBuf {
+    std::env::temp_dir()
+        .join("DVDBurnie")
+        .join(format!("listen-{}", std::process::id()))
+}
+
+/// File the web view can play for an analysed audio track (preview button).
+/// Formats Chromium cannot play (WMA, AIFF, ALAC, APE …) are converted to a
+/// temporary WAV. Only that file is opened up for the asset protocol.
+#[tauri::command]
+async fn preview_audio(
+    path: String,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    let info = state
+        .audio
+        .lock()
+        .unwrap()
+        .get(Path::new(&path))
+        .cloned()
+        .ok_or("Track has not been analysed yet")?;
+    let file = if audio_cd::preview_playable(&info) {
+        info.path
+    } else {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        blocking(move || -> burner_core::Result<PathBuf> {
+            let ffmpeg = Toolbox::new(tools_dir()).resolve(Tool::Ffmpeg, false)?;
+            let dir = listen_dir();
+            // Only the latest preview is kept.
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir)?;
+            let out = dir.join(format!("track-{n}.wav"));
+            Runner::new(false).capture(&audio_cd::preview_command(&ffmpeg, &info.path, &out))?;
+            Ok(out)
+        })
+        .await?
+    };
+    app.asset_protocol_scope()
+        .allow_file(&file)
+        .map_err(|e| e.to_string())?;
+    Ok(file.display().to_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioCheckDto {
+    /// Playing time incl. pauses.
+    total_s: f64,
+    capacity_s: f64,
+    gapless: bool,
+    fits: bool,
+    /// First problem that blocks burning (English, for the UI), or `None`.
+    problem: Option<String>,
+}
+
+/// Capacity and validation of the audio CD as the user set it up.
+#[tauri::command]
+fn audio_check(req: job::AudioRequest, state: tauri::State<'_, AppState>) -> AudioCheckDto {
+    let infos: Vec<AudioInfo> = state.audio.lock().unwrap().values().cloned().collect();
+    let job = job::audio_job(&req, &infos, Path::new("."));
+    let lay = audio_cd::layout_estimate(&job);
+    let capacity = job.length.sectors();
+    let problem = if job.tracks.is_empty() {
+        None
+    } else {
+        audio_cd::validate(&job).err().map(|e| job::error_text(&e))
+    };
+    AudioCheckDto {
+        total_s: lay.total_sectors as f64 / 75.0,
+        capacity_s: capacity as f64 / 75.0,
+        gapless: lay.gap_mode == audio_cd::GapMode::Gapless,
+        fits: lay.total_sectors <= capacity,
+        problem,
+    }
+}
+
+/// "Save as" dialog for the BIN/CUE image of an audio CD.
+#[tauri::command]
+async fn pick_cue_path(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Save audio CD image (BIN/CUE)")
+            .set_file_name(format!("{name}.cue"))
+            .add_filter("Cue sheet + BIN", &["cue"])
+            .blocking_save_file()
+            .and_then(|f| f.into_path().ok())
+            .map(|p| p.display().to_string())
     })
     .await
     .map_err(|e| e.to_string())
@@ -549,9 +745,9 @@ async fn pick_iso_path(app: tauri::AppHandle, name: String) -> Result<Option<Str
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("ISO-Image speichern")
+            .set_title("Save ISO image")
             .set_file_name(format!("{name}.iso"))
-            .add_filter("ISO-Image", &["iso"])
+            .add_filter("ISO image", &["iso"])
             .blocking_save_file()
             .and_then(|f| f.into_path().ok())
             .map(|p| p.display().to_string())
@@ -571,14 +767,22 @@ async fn start_job(
     {
         let mut running = state.job.lock().unwrap();
         if running.is_some() {
-            return Err("Es läuft bereits ein Auftrag.".into());
+            return Err("A job is already running.".into());
         }
         *running = Some(Arc::clone(&cancel));
     }
     let videos: Vec<VideoInfo> = state.videos.lock().unwrap().values().cloned().collect();
+    let audio: Vec<AudioInfo> = state.audio.lock().unwrap().values().cloned().collect();
     let slot = Arc::clone(&state.job);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        job::run(app, req, &Toolbox::new(tools_dir()), &videos, cancel)
+        job::run(
+            app,
+            req,
+            &Toolbox::new(tools_dir()),
+            &videos,
+            &audio,
+            cancel,
+        )
     })
     .await;
     *slot.lock().unwrap() = None;
@@ -637,6 +841,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // Preview files left behind by a crashed/killed earlier run.
+            if let Ok(dirs) = std::fs::read_dir(std::env::temp_dir().join("DVDBurnie")) {
+                for d in dirs.flatten() {
+                    if d.file_name().to_string_lossy().starts_with("listen-") {
+                        let _ = std::fs::remove_dir_all(d.path());
+                    }
+                }
+            }
             if let Some(win) = app.get_webview_window("main") {
                 if let Err(e) = fit_to_screen(&win) {
                     eprintln!("fit window to screen: {e}");
@@ -653,6 +865,7 @@ fn main() {
             expand_inputs,
             analyze_video,
             thumbnail,
+            songs,
             menu_themes,
             menu_preview,
             dvd_summary,
@@ -660,10 +873,21 @@ fn main() {
             inspect_entry,
             pick_files,
             pick_iso_path,
+            expand_audio_inputs,
+            audio_extensions,
+            analyze_audio,
+            audio_check,
+            preview_audio,
+            pick_cue_path,
             start_job,
             cancel_job,
             reveal
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running DVDBurner");
+        .build(tauri::generate_context!())
+        .expect("error while running DVDBurnie")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                let _ = std::fs::remove_dir_all(listen_dir());
+            }
+        });
 }

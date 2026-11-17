@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DVDBurner</title>
+  <title>DVDBurnie</title>
   <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="theme.css" />
   <style>
@@ -64,6 +64,9 @@
     .content.has-tracks .dropzone { padding: 12px; }
     .content.has-tracks .dropzone span { display: none; }
     .btn-primary.big { padding: 16px 34px; font-size: 15px; }
+    .app:not([data-tab="audio"]) .audio-only,
+    .app[data-tab="audio"] .no-audio,
+    .app:not([data-tab="dvd"]):not([data-tab="bluray"]):not([data-tab="audio"]) .ordered-only,
     .app:not([data-tab="data"]) .data-only,
     .app:not([data-tab="dvd"]) .dvd-only,
     .app:not([data-tab="dvd"]):not([data-tab="bluray"]) .video-only,
@@ -125,6 +128,29 @@
     .track .name .orig { color: var(--text-dim); font-weight: normal; font-size: 12px; margin-left: 8px; }
     .track .name-edit { width: 100%; padding: 4px 8px; font-size: 15px; }
     #menu-edit.on { border-color: var(--neon-pink); color: var(--neon-pink); }
+    dialog.meta-dlg { width: min(720px, 94vw); }
+    .meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+    .meta-grid .wide { grid-column: 1 / -1; }
+    .meta-grid .field { display: grid; gap: 4px; }
+    .meta-grid .hint, .plain { font-size: 12px; line-height: 1.35; text-transform: none; letter-spacing: 0; }
+    .meta-grid .input.bad { border-color: var(--sun-red); box-shadow: none; }
+    .meta-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-width: 0; }
+    .meta-head .label { text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta-checks { display: grid; gap: 8px; }
+    .modal-actions .spacer { margin-right: auto; }
+    .audio-box { display: grid; gap: 8px; justify-items: start; }
+    .track.renamable.audio .thumb { width: 44px; height: 44px; font-size: 20px; }
+    .track.renamable.audio { grid-template-columns: 28px 44px 1fr 30px 60px minmax(48px, auto) 26px 26px; }
+    .track.audio .chip { justify-self: center; }
+    .track.audio .dur { text-align: right; }
+    .track .listen { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--neon-cyan); background: none;
+      color: var(--neon-cyan); font-size: 12px; line-height: 1; cursor: pointer; padding: 0 0 0 2px; }
+    .track .listen:hover { background: rgba(0, 229, 255, 0.14); box-shadow: 0 0 10px rgba(0, 229, 255, 0.5); }
+    .track .listen.on { border-color: var(--neon-pink); color: var(--neon-pink); padding: 0; font-size: 13px;
+      box-shadow: 0 0 10px rgba(255, 46, 151, 0.55); }
+    .track .listen.busy { opacity: .5; cursor: progress; }
+    .track .listen.fail { border-color: var(--sun-red); color: var(--sun-red); }
+    .track .listen:disabled { border-color: var(--text-faint); color: var(--text-faint); cursor: default; box-shadow: none; background: none; }
     @media (max-width: 900px) { .editor-grid { grid-template-columns: 1fr; } }
     .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px;
       max-height: 66vh; overflow: auto; padding: 4px; }
@@ -180,54 +206,56 @@
   <div class="app" data-tab="dvd">
     <header>
       <div class="brand">
-        <h1 class="logo">DVDBURNER</h1>
-        <span class="logo-sub">Rust</span>
+        <h1 class="logo">DVDBURNIE</h1>
       </div>
-      <div class="player" id="player" role="group" aria-label="Musik beim Brennen">
-        <button type="button" id="mp-play" title="Musik abspielen" aria-label="Abspielen">▶</button>
-        <button type="button" id="mp-stop" title="Musik stoppen" aria-label="Stoppen">■</button>
-        <button type="button" id="mp-next" title="Nächstes Lied" aria-label="Nächstes Lied">⏭</button>
+      <div class="player" id="player" role="group" aria-label="Music while burning">
+        <button type="button" id="mp-play" title="Play music" aria-label="Play">▶</button>
+        <button type="button" id="mp-stop" title="Stop music" aria-label="Stop">■</button>
+        <button type="button" id="mp-next" title="Next song" aria-label="Next song">⏭</button>
         <canvas id="mp-eq" width="128" height="44" aria-hidden="true"></canvas>
-        <div class="song" id="mp-song" aria-live="polite"><span>Brenn-Musik</span></div>
+        <div class="song" id="mp-song" aria-live="polite"><span>Burn music</span></div>
       </div>
       <div class="drive">
-        <span class="label">Laufwerk</span>
-        <select class="select" id="drive" aria-label="Laufwerk">
-          <option>Suche Laufwerke …</option>
+        <span class="label">Drive</span>
+        <select class="select" id="drive" aria-label="Drive">
+          <option>Looking for drives …</option>
         </select>
         <span class="chip dim" id="media"><span class="dot pulse"></span>…</span>
-        <button class="chip pink" id="erase" type="button" hidden title="Wiederbeschreibbare Disc löschen">Löschen</button>
-        <button class="chip dim" id="tools" type="button" title="Externe Werkzeuge">Tools …</button>
-        <button class="chip dim" id="about" type="button" title="Über DVDBurner, Lizenzen">ⓘ</button>
+        <button class="chip pink" id="erase" type="button" hidden title="Erase rewritable disc">Erase</button>
+        <button class="chip dim" id="tools" type="button" title="External tools">Tools …</button>
+        <button class="chip dim" id="about" type="button" title="About DVDBurnie, licences">ⓘ</button>
       </div>
     </header>
 
     <main>
       <section class="panel edge content">
         <div class="head">
-          <div class="tabs" role="tablist" aria-label="Disc-Typ">
-            <button class="tab" role="tab" aria-selected="false" data-tab="data">Daten</button>
+          <div class="tabs" role="tablist" aria-label="Disc type">
+            <button class="tab" role="tab" aria-selected="false" data-tab="data">Data</button>
             <button class="tab" role="tab" aria-selected="true" data-tab="dvd">Video-DVD</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="bluray">Blu-ray</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="audio">Audio CD</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="iso">ISO</button>
           </div>
           <div class="sortbar">
             <span class="label" id="listinfo"></span>
-            <button class="btn small video-only" id="sort-name" type="button" title="Nach Dateiname sortieren (Tag 2 vor Tag 10)">A–Z</button>
-            <button class="btn small video-only" id="sort-date" type="button" title="Nach Aufnahmedatum sortieren">Datum</button>
-            <button class="btn small data-only" id="add-files" type="button">+ Dateien</button>
-            <button class="btn small data-only" id="add-folder" type="button">+ Ordner</button>
-            <button class="btn small dvd-only" id="menu-edit" type="button" title="DVD-Menü einrichten: Design, Hintergrund, Titelnamen">Menü …</button>
-            <button class="btn small" id="clear" type="button" title="Alle Einträge entfernen">Leeren</button>
+            <button class="btn small ordered-only" id="sort-name" type="button" title="Sort by file name (Day 2 before Day 10)">A–Z</button>
+            <button class="btn small audio-only" id="sort-tag" type="button" title="Sort by album and track number from the file tags">Track no.</button>
+            <button class="btn small audio-only" id="album-edit" type="button" title="Album texts, genre, UPC/EAN, CD-Text, copy flag">Album …</button>
+            <button class="btn small video-only" id="sort-date" type="button" title="Sort by recording date">Date</button>
+            <button class="btn small data-only" id="add-files" type="button">+ Files</button>
+            <button class="btn small data-only" id="add-folder" type="button">+ Folder</button>
+            <button class="btn small dvd-only" id="menu-edit" type="button" title="Set up the DVD menu: design, background, title names">Menu …</button>
+            <button class="btn small" id="clear" type="button" title="Remove all entries">Clear</button>
           </div>
         </div>
 
         <div class="dropzone" id="drop" role="button" tabindex="0">
-          <strong id="drop-title">VIDEOS HIERHER ZIEHEN</strong>
-          <span id="drop-hint">oder klicken zum Auswählen – MP4, MOV, MKV, AVI … auch ganze Ordner</span>
+          <strong id="drop-title">DROP VIDEOS HERE</strong>
+          <span id="drop-hint">or click to select – MP4, MOV, MKV, AVI … whole folders too</span>
         </div>
 
-        <ol class="tracks scroll" id="tracks" aria-label="Titel – ziehen zum Umsortieren, Alt+Pfeil verschiebt, Entf entfernt"></ol>
+        <ol class="tracks scroll" id="tracks" aria-label="Titles – drag to reorder, Alt+Arrow moves, Del removes"></ol>
         <div class="empty" id="soon" hidden></div>
       </section>
 
@@ -235,13 +263,27 @@
         <section class="panel settings">
           <h2>Disc</h2>
           <label class="field no-iso">
-            <span class="label" id="title-label">Titel</span>
-            <input class="input" id="title" value="" placeholder="z. B. Ferien 2025" maxlength="32" />
+            <span class="label" id="title-label">Title</span>
+            <input class="input" id="title" value="" placeholder="e.g. Holiday 2025" maxlength="32" />
+          </label>
+          <label class="field audio-only">
+            <span class="label">Album artist</span>
+            <input class="input" id="performer" value="" placeholder="e.g. Various Artists" maxlength="160" />
           </label>
           <div class="row2">
             <label class="field">
-              <span class="label">Medium</span>
+              <span class="label">Media</span>
               <select class="select" id="mediasize"></select>
+            </label>
+            <label class="field audio-only">
+              <span class="label">Pauses</span>
+              <select class="select" id="pause" title="Silence between the tracks (each track can have its own)">
+                <option value="2">2 s (standard)</option>
+                <option value="0">none (gapless)</option>
+                <option value="1">1 s</option>
+                <option value="3">3 s</option>
+                <option value="5">5 s</option>
+              </select>
             </label>
             <label class="field dvd-only">
               <span class="label">Format</span>
@@ -254,30 +296,34 @@
           </div>
           <div class="row2">
             <label class="field video-only">
-              <span class="label">Kapitel</span>
+              <span class="label">Chapters</span>
               <select class="select" id="chapters">
-                <option value="5">alle 5 Minuten</option>
-                <option value="10">alle 10 Minuten</option>
-                <option value="0">keine</option>
+                <option value="5">every 5 min</option>
+                <option value="10">every 10 min</option>
+                <option value="0">none</option>
               </select>
             </label>
             <label class="field dvd-only">
               <span class="label">Start</span>
-              <select class="select" id="menu-mode" title="Was passiert, wenn die Disc eingelegt wird">
-                <option value="off">Sofort abspielen</option>
-                <option value="on">Mit Menü</option>
+              <select class="select" id="menu-mode" title="What happens when the disc is inserted">
+                <option value="off">Autoplay</option>
+                <option value="on">With menu</option>
               </select>
             </label>
           </div>
+          <div class="audio-only audio-box">
+            <label class="check"><input type="checkbox" id="cdtext" checked /> <span>CD-Text <span class="label plain">(titles on the player display)</span></span></label>
+            <button class="btn small" id="album-edit2" type="button">Album details …</button>
+          </div>
           <div class="menu-body dvd-only" id="menu-body" hidden>
-            <button class="menu-thumb" id="menu-thumb" type="button" title="Design wählen">
-              <img id="menu-img" alt="Vorschau des DVD-Menüs" />
+            <button class="menu-thumb" id="menu-thumb" type="button" title="Choose design">
+              <img id="menu-img" alt="DVD menu preview" />
             </button>
             <div class="menu-side">
-              <span class="label">Menü-Design</span>
+              <span class="label">Menu design</span>
               <strong id="menu-name">–</strong>
               <div class="menu-btns">
-                <button class="btn small" id="menu-pick" type="button">Bearbeiten …</button>
+                <button class="btn small" id="menu-pick" type="button">Edit …</button>
               </div>
             </div>
           </div>
@@ -285,16 +331,16 @@
 
         <section class="panel">
           <div class="cap-head">
-            <span class="label">Kapazität</span>
-            <span class="chip dim" id="fit">leer</span>
+            <span class="label">Capacity</span>
+            <span class="chip dim" id="fit">empty</span>
           </div>
           <div class="cap-big"><span id="total">0:00:00</span> <span class="label" id="capmedia">/ DVD-5</span></div>
-          <div class="meter" id="meter" style="margin-top:10px" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Belegung">
+          <div class="meter" id="meter" style="margin-top:10px" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Usage">
             <div class="fill" id="meterfill" style="width:0%"></div>
           </div>
           <div class="cap-foot">
             <span class="mono" id="kbps">– kbit/s</span>
-            <span id="quality-wrap">Qualität: <span id="quality">–</span></span>
+            <span id="quality-wrap">Quality: <span id="quality">–</span></span>
           </div>
         </section>
       </aside>
@@ -302,8 +348,8 @@
 
     <footer class="panel edge" id="footer">
       <div class="now">
-        <span class="label" id="runlabel">Bereit</span>
-        <span class="title" id="runtitle">Videos hinzufügen, um zu beginnen</span>
+        <span class="label" id="runlabel">Ready</span>
+        <span class="title" id="runtitle">Add videos to get started</span>
         <div class="progress">
           <div class="bar"><div class="fill" id="fill" style="width:0%"></div></div>
           <span class="mono" id="pct" style="color:var(--text-dim)">–</span>
@@ -311,89 +357,156 @@
       </div>
       <ol class="steps" id="steps"></ol>
       <div class="actions">
-        <button class="btn" id="btn-iso" type="button">Nur ISO</button>
-        <button class="btn btn-primary big" id="btn-burn" type="button">Brennen</button>
+        <button class="btn" id="btn-iso" type="button">ISO only</button>
+        <button class="btn btn-primary big" id="btn-burn" type="button">Burn</button>
       </div>
     </footer>
   </div>
 
   <dialog class="modal panel edge" id="confirm" aria-labelledby="confirm-title">
-    <h2 id="confirm-title">Jetzt brennen?</h2>
+    <h2 id="confirm-title">Burn now?</h2>
     <div id="confirm-body"></div>
     <div class="modal-actions">
-      <button class="btn" type="button" value="cancel" id="confirm-no">Abbrechen</button>
-      <button class="btn btn-primary" type="button" value="ok" id="confirm-yes">Brennen</button>
+      <button class="btn" type="button" value="cancel" id="confirm-no">Cancel</button>
+      <button class="btn btn-primary" type="button" value="ok" id="confirm-yes">Burn</button>
     </div>
   </dialog>
 
   <dialog class="modal panel edge gallery" id="gallery" aria-labelledby="gallery-title">
-    <h2 id="gallery-title">Menü-Design wählen</h2>
+    <h2 id="gallery-title">Choose menu design</h2>
     <div class="gallery-grid" id="gallery-grid"></div>
     <div class="modal-actions">
-      <button class="btn" type="button" id="gallery-close">Schliessen</button>
+      <button class="btn" type="button" id="gallery-close">Close</button>
     </div>
   </dialog>
 
   <dialog class="modal panel edge editor" id="editor" aria-labelledby="editor-title">
-    <h2 id="editor-title">DVD-Menü</h2>
+    <h2 id="editor-title">DVD menu</h2>
     <div class="editor-grid">
       <div>
-        <div class="editor-shot" id="ed-shot"><img id="ed-img" alt="Vorschau des DVD-Menüs" /></div>
+        <div class="editor-shot" id="ed-shot"><img id="ed-img" alt="DVD menu preview" /></div>
         <div class="editor-pager" id="ed-pager">
-          <button class="btn small" type="button" id="ed-prev" aria-label="Vorherige Menüseite">◀</button>
-          <span class="label" id="ed-page">Seite 1 / 1</span>
-          <button class="btn small" type="button" id="ed-next" aria-label="Nächste Menüseite">▶</button>
+          <button class="btn small" type="button" id="ed-prev" aria-label="Previous menu page">◀</button>
+          <span class="label" id="ed-page">Page 1 / 1</span>
+          <button class="btn small" type="button" id="ed-next" aria-label="Next menu page">▶</button>
         </div>
       </div>
       <div class="editor-side">
         <label class="field">
-          <span class="label">Überschrift</span>
-          <input class="input" id="ed-title" maxlength="32" placeholder="z. B. Ferien 2025" />
-          <span class="label hint">Ist auch der Name der Disc.</span>
+          <span class="label">Heading</span>
+          <input class="input" id="ed-title" maxlength="32" placeholder="e.g. Holiday 2025" />
+          <span class="label hint">Also used as the disc name.</span>
         </label>
         <div class="field">
           <span class="label">Design</span>
           <div class="row">
-            <select class="select" id="ed-theme" aria-label="Menü-Design"></select>
-            <button class="btn small" type="button" id="ed-gallery" title="Alle Designs mit Vorschau ansehen">Alle …</button>
+            <select class="select" id="ed-theme" aria-label="Menu design"></select>
+            <button class="btn small" type="button" id="ed-gallery" title="See all designs with preview">All …</button>
           </div>
           <span class="label hint" id="ed-theme-desc"></span>
         </div>
         <div class="field">
-          <span class="label">Hintergrund</span>
+          <span class="label">Background</span>
           <div class="row">
-            <span id="ed-bg-name" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">vom Design</span>
-            <button class="btn small" type="button" id="ed-bg">Foto …</button>
+            <span id="ed-bg-name" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">from design</span>
+            <button class="btn small" type="button" id="ed-bg">Photo …</button>
           </div>
         </div>
         <div class="field">
-          <span class="label">Titel im Menü</span>
+          <span class="label">Titles in the menu</span>
           <ol class="ed-names" id="ed-names"></ol>
-          <span class="label hint">Leer lassen = Dateiname. Reihenfolge wie in der Liste.</span>
+          <span class="label hint">Leave empty = file name. Same order as the list.</span>
         </div>
       </div>
     </div>
     <div class="modal-actions">
-      <button class="btn" type="button" id="ed-off" title="DVD startet ohne Menü direkt mit dem ersten Titel">Ohne Menü</button>
-      <button class="btn btn-primary" type="button" id="ed-close">Fertig</button>
+      <button class="btn" type="button" id="ed-off" title="DVD starts without a menu, straight into the first title">No menu</button>
+      <button class="btn btn-primary" type="button" id="ed-close">Done</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal panel edge meta-dlg" id="track-dlg" aria-labelledby="track-dlg-title">
+    <div class="meta-head">
+      <h2 id="track-dlg-title">Track 1</h2>
+      <span class="label" id="track-dlg-file"></span>
+    </div>
+    <div class="meta-grid">
+      <label class="field wide"><span class="label">Title</span><input class="input" id="tk-title" maxlength="160" /></label>
+      <label class="field"><span class="label">Performer</span><input class="input" id="tk-performer" maxlength="160" /></label>
+      <label class="field"><span class="label">Songwriter</span><input class="input" id="tk-songwriter" maxlength="160" /></label>
+      <label class="field"><span class="label">Composer</span><input class="input" id="tk-composer" maxlength="160" /></label>
+      <label class="field"><span class="label">Arranger</span><input class="input" id="tk-arranger" maxlength="160" /></label>
+      <label class="field wide"><span class="label">Message</span><input class="input" id="tk-message" maxlength="160" placeholder="Free text, e.g. a dedication" /></label>
+      <label class="field">
+        <span class="label">ISRC</span>
+        <input class="input mono" id="tk-isrc" maxlength="15" placeholder="CC-XXX-YY-NNNNN" spellcheck="false" />
+        <span class="label hint" id="tk-isrc-hint">Recording code, if the track has one</span>
+      </label>
+      <label class="field">
+        <span class="label">Pause before this track</span>
+        <select class="select" id="tk-pause">
+          <option value="">as set for the disc</option>
+          <option value="0">none</option><option value="1">1 s</option><option value="2">2 s</option>
+          <option value="3">3 s</option><option value="4">4 s</option><option value="5">5 s</option>
+          <option value="8">8 s</option><option value="10">10 s</option>
+        </select>
+        <span class="label hint" id="tk-pause-hint"></span>
+      </label>
+      <label class="check wide"><input type="checkbox" id="tk-emph" /> <span>Pre-emphasis <span class="label plain">– only for old masters recorded with emphasis, otherwise it sounds dull</span></span></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn spacer" type="button" id="tk-all" title="Use this performer for all tracks">Performer → all tracks</button>
+      <button class="btn small" type="button" id="tk-prev" aria-label="Previous track">◀</button>
+      <button class="btn small" type="button" id="tk-next" aria-label="Next track">▶</button>
+      <button class="btn btn-primary" type="button" id="tk-close">Done</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal panel edge meta-dlg" id="album-dlg" aria-labelledby="album-dlg-title">
+    <h2 id="album-dlg-title">Album details</h2>
+    <div class="meta-grid">
+      <label class="field wide"><span class="label">Album title</span><input class="input" id="al-title" maxlength="160" /></label>
+      <label class="field"><span class="label">Album artist</span><input class="input" id="al-performer" maxlength="160" /></label>
+      <label class="field"><span class="label">Songwriter</span><input class="input" id="al-songwriter" maxlength="160" /></label>
+      <label class="field"><span class="label">Composer</span><input class="input" id="al-composer" maxlength="160" /></label>
+      <label class="field"><span class="label">Arranger</span><input class="input" id="al-arranger" maxlength="160" /></label>
+      <label class="field">
+        <span class="label">Genre</span>
+        <input class="input" id="al-genre" list="genres" maxlength="60" placeholder="e.g. Rock" />
+        <datalist id="genres"></datalist>
+      </label>
+      <label class="field"><span class="label">Catalogue no.</span><input class="input" id="al-discid" maxlength="40" placeholder="Catalogue number of the label" /></label>
+      <label class="field">
+        <span class="label">UPC / EAN</span>
+        <input class="input mono" id="al-upc" maxlength="16" placeholder="13-digit barcode" inputmode="numeric" spellcheck="false" />
+        <span class="label hint" id="al-upc-hint">Written as Media Catalog Number</span>
+      </label>
+      <label class="field wide"><span class="label">Message</span><input class="input" id="al-message" maxlength="160" /></label>
+      <div class="meta-checks wide">
+        <label class="check"><input type="checkbox" id="al-cdtext" /> <span>Write CD-Text <span class="label plain">– album and track texts on the player display (needs a drive with disc-at-once)</span></span></label>
+        <label class="check"><input type="checkbox" id="al-copy" /> <span>Digital copies allowed <span class="label plain">– otherwise the tracks are marked “copy prohibited”</span></span></label>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" type="button" id="al-close">Done</button>
     </div>
   </dialog>
 
   <dialog class="modal panel edge about" id="about-dlg" aria-labelledby="about-title">
     <div class="about-head">
-      <h2 class="logo" id="about-title">DVDBURNER</h2>
+      <h2 class="logo" id="about-title">DVDBURNIE</h2>
       <span class="mono" id="about-version">Version …</span>
     </div>
-    <p>Daten-Discs, Video-DVDs und Blu-rays erstellen und brennen.</p>
-    <p class="label" style="text-transform:none; letter-spacing:0">DVDBurner ist freie Software unter der
-      GNU General Public License, Version 3 oder später. Es wird ohne jede Gewährleistung bereitgestellt.</p>
+    <p>Create and burn data discs, video DVDs, Blu-rays and audio CDs.</p>
+    <p class="label" style="text-transform:none; letter-spacing:0">DVDBurnie is free software under the
+      GNU General Public License, version 3 or later. It comes with absolutely no warranty.</p>
     <div class="about-tabs" role="tablist">
-      <button class="btn small" type="button" role="tab" data-doc="THIRD_PARTY_NOTICES.md" aria-selected="true">Drittkomponenten</button>
-      <button class="btn small" type="button" role="tab" data-doc="LICENSE.txt" aria-selected="false">GPL-Lizenztext</button>
+      <button class="btn small" type="button" role="tab" data-doc="THIRD_PARTY_NOTICES.md" aria-selected="true">Third-party components</button>
+      <button class="btn small" type="button" role="tab" data-doc="LICENSE.txt" aria-selected="false">GPL licence text</button>
     </div>
     <div class="about-body" id="about-body"></div>
     <div class="modal-actions">
-      <button class="btn" type="button" id="about-close">Schliessen</button>
+      <button class="btn" type="button" id="about-close">Close</button>
     </div>
   </dialog>
 

@@ -11,6 +11,18 @@ pub enum Error {
     #[error("not a video file (no video stream): {0}")]
     NotAVideo(PathBuf),
 
+    #[error("not an audio file (no audio stream): {0}")]
+    NotAudio(PathBuf),
+
+    #[error("{0}")]
+    InvalidInput(String),
+
+    #[error(
+        "content does not fit: needs {}:{:02} min, disc holds {}:{:02} min",
+        needed_s / 60, needed_s % 60, capacity_s / 60, capacity_s % 60
+    )]
+    DoesNotFitTime { needed_s: u64, capacity_s: u64 },
+
     #[error("video analysis failed: {0}")]
     ProbeFailed(String),
 
@@ -60,7 +72,7 @@ pub enum Error {
         free_mb: u64,
     },
 
-    #[error("abgebrochen")]
+    #[error("cancelled")]
     Cancelled,
 
     #[error(transparent)]

@@ -411,7 +411,7 @@ pub fn page_texts(page: &MenuPage, disc_title: &str, dir: &Path, theme: &Theme) 
     if page.count > 1 {
         texts.push(MenuText {
             file: dir.join(format!("p{p}_page.txt")),
-            contents: case(theme, &format!("Seite {p} / {}", page.count)),
+            contents: case(theme, &format!("Page {p} / {}", page.count)),
             style: TextStyle {
                 size: theme.row.size * 3 / 4,
                 border: None,
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn theme_controls_labels() {
         let pages = layout(&["Ferien am Meer".into()], &[60.0], theme("vhs"));
-        assert_eq!(pages[0].buttons[0].label, ">  ALLE ABSPIELEN");
+        assert_eq!(pages[0].buttons[0].label, ">  PLAY ALL");
         assert_eq!(pages[0].buttons[1].label, "1  FERIEN AM MEER");
     }
 
@@ -825,7 +825,7 @@ mod tests {
             let texts = page_texts(&pages[0], "Ferien", Path::new("m"), t);
             assert!(texts
                 .iter()
-                .any(|x| x.contents.to_lowercase() == "seite 1 / 2"));
+                .any(|x| x.contents.to_lowercase() == "page 1 / 2"));
             let g = page_graph(&pages[0], &texts, t, &fonts, false, GraphTarget::Disc);
             assert!(
                 g.contains("textfile=m/p1_title.txt:expansion=none"),

@@ -29,7 +29,7 @@ sobald sie eine eigene Exe enthalten (0x80073D2B).
 
 ## Auf dem Test-PC installieren
 
-Der Ordner `target\msix\DVDBurner-Test\` enthält alles: `.msix`, `.cer`,
+Der Ordner `target\msix\DVDBurnie-Test\` enthält alles: `.msix`, `.cer`,
 `install-test.ps1`, `LIES-MICH.txt`. Auf den Test-PC kopieren und `install-test.ps1`
 ausführen – es fragt einmal nach Adminrechten, trägt das Zertifikat in
 `LocalMachine\TrustedPeople` ein und installiert bzw. aktualisiert die App.

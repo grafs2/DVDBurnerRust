@@ -1,6 +1,6 @@
 # CHG-008 – Hintergrundmusik beim Brennen + Mini-Player
 
-**Status:** 🟡 umgesetzt, Test beim echten Brennen offen
+**Status:** ✅ erledigt – beim echten Brennen getestet (07.11.2026)
 
 ## Ziel
 Während des Brennens läuft im Hintergrund Musik aus einer Endlos-Playlist. Dazu ein
@@ -25,7 +25,7 @@ minimaler Mini-Player im Retro-Stil (wie früher Winamp) oben neben dem App-Tite
 - «Stop» während des Brennens bleibt bis zum Ende des Jobs gestoppt
 
 ## Mini-Player (UI)
-- Position: Header, direkt rechts neben dem Logo «DVDBURNER Rust»
+- Position: Header, direkt rechts neben dem Logo «DVDBURNIE»
 - Minimal, im Neon-Horizon-Stil der App:
   - Knöpfe: ▶ Start · ■ Stop · ⏭ Next
   - Laufschrift oder kurzer Text mit dem aktuellen Liedtitel (Dateiname ohne `.mp3`)

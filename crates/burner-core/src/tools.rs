@@ -36,8 +36,8 @@ impl Tool {
     /// What the tool is needed for (shown by `doctor`).
     pub fn purpose(self) -> &'static str {
         match self {
-            Tool::Ffmpeg => "Video-DVD / Blu-ray: transcoding",
-            Tool::Ffprobe => "Video-DVD / Blu-ray: input analysis",
+            Tool::Ffmpeg => "Video-DVD / Blu-ray: transcoding; audio CD: decoding",
+            Tool::Ffprobe => "Video / audio input analysis",
             Tool::Dvdauthor => "Video-DVD: VIDEO_TS structure",
             Tool::Spumux => "Video-DVD: menu buttons (part of dvdauthor)",
             Tool::TsMuxer => "Blu-ray: BDMV structure + ISO",

@@ -1,58 +1,58 @@
-# DVDBurner – Lizenzen und Drittkomponenten
+# DVDBurnie – Licences and third-party components
 
-DVDBurner 0.1.0 · Copyright (C) 2026 die DVDBurner-Autoren
+DVDBurnie 0.1.0 · Copyright (C) 2026 the DVDBurnie authors
 
-DVDBurner ist freie Software: Sie können es unter den Bedingungen der **GNU General Public License, Version 3 oder (nach Ihrer Wahl) jeder späteren Version**, weitergeben und/oder verändern. Das Programm wird OHNE JEDE GEWÄHRLEISTUNG bereitgestellt. Der vollständige Lizenztext liegt als `LICENSE` im Programmordner.
+DVDBurnie is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License, version 3 or (at your option) any later version**. The program is provided WITHOUT ANY WARRANTY. The full licence text is included as `LICENSE` in the program folder.
 
-DVDBurner ruft die folgenden Programme als **eigenständige Prozesse** auf; sie liegen im Ordner `tools\` und stehen unter ihren eigenen Lizenzen.
+DVDBurnie runs the following programs as **separate processes**; they are located in the `tools\` folder and are covered by their own licences.
 
-## Mitgelieferte Programme und Bibliotheken
+## Bundled programs and libraries
 
-| Komponente | Version | Lizenz | Quellcode |
+| Component | Version | Licence | Source code |
 |---|---|---|---|
 | FFmpeg (ffmpeg, ffprobe) | 9.0.1, gyan.dev essentials build | GPL-3.0-or-later | https://github.com/FFmpeg/FFmpeg/commit/bf1b838f2a |
-| dvdauthor, spumux | 0.7.2 (aus DVDStyler 3.2.1) | GPL-2.0-or-later | https://sourceforge.net/projects/dvdauthor/ , https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/ |
-| Laufzeitbibliotheken von dvdauthor (fontconfig, FreeType, FriBidi, libiconv, liblzma, libpng, libxml2, zlib) | wie in DVDStyler 3.2.1 | fontconfig: MIT-artig; FreeType: FTL; FriBidi: LGPL-2.1-or-later; libiconv: LGPL-2.1-or-later; liblzma: 0BSD/public domain; libpng: libpng-2.0; libxml2: MIT; zlib: Zlib | https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/ |
+| dvdauthor, spumux | 0.7.2 (from DVDStyler 3.2.1) | GPL-2.0-or-later | https://sourceforge.net/projects/dvdauthor/ , https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/ |
+| dvdauthor runtime libraries (fontconfig, FreeType, FriBidi, libiconv, liblzma, libpng, libxml2, zlib) | as in DVDStyler 3.2.1 | fontconfig: MIT-style; FreeType: FTL; FriBidi: LGPL-2.1-or-later; libiconv: LGPL-2.1-or-later; liblzma: 0BSD/public domain; libpng: libpng-2.0; libxml2: MIT; zlib: Zlib | https://sourceforge.net/projects/dvdstyler/files/dvdstyler/3.2.1/ |
 | tsMuxeR | 2.7.0 | Apache-2.0 | https://github.com/justdan96/tsMuxer/releases/tag/2.7.0 |
 
-### Quellcode (GPL/LGPL)
+### Source code (GPL/LGPL)
 
-Für die unter GPL bzw. LGPL stehenden Komponenten (FFmpeg inkl. x264/x265 und der übrigen eingebundenen Bibliotheken, dvdauthor/spumux, FriBidi, libiconv) erhalten Sie den vollständigen, entsprechenden Quellcode der hier verwendeten Versionen auf Anfrage – mindestens drei Jahre lang ab der letzten Verteilung dieser Version, zum Selbstkostenpreis des Datenträgers bzw. kostenlos per Download. Kontakt: siehe «Support» im Store-Eintrag. Die Liste der in FFmpeg eingebauten Bibliotheken steht in `tools\licenses\ffmpeg-gyan-README.txt`.
+For the components licensed under the GPL or LGPL (FFmpeg including x264/x265 and the other libraries built into it, dvdauthor/spumux, FriBidi, libiconv) you can obtain the complete corresponding source code of the versions used here on request – for at least three years from the last distribution of this version, for the cost of the storage medium or free of charge as a download. Contact: see "Support" in the Store listing. The list of libraries built into FFmpeg is in `tools\licenses\ffmpeg-gyan-README.txt`.
 
-## Schriften
+## Fonts
 
-Alle Schriften stammen aus github.com/google/fonts. SIL Open Font License 1.1 (OFL) bzw. Apache License 2.0; die Lizenztexte liegen jeweils neben den Schriftdateien.
+All fonts come from github.com/google/fonts, under the SIL Open Font License 1.1 (OFL) or the Apache License 2.0; the licence texts are next to the font files.
 
-| Schrift | Verwendung | Lizenz |
+| Font | Used for | Licence |
 |---|---|---|
-| Orbitron | Programmoberfläche | OFL-1.1 |
-| Rajdhani | Programmoberfläche | OFL-1.1 |
-| Share Tech Mono | Programmoberfläche | OFL-1.1 |
-| Press Start 2P | DVD-Menüs | OFL-1.1 |
-| VT323 | DVD-Menüs | OFL-1.1 |
-| Monoton | DVD-Menüs | OFL-1.1 |
-| Audiowide | DVD-Menüs | OFL-1.1 |
-| Bungee | DVD-Menüs | OFL-1.1 |
-| Russo One | DVD-Menüs | OFL-1.1 |
-| Bangers | DVD-Menüs | OFL-1.1 |
-| Share Tech Mono | DVD-Menüs | OFL-1.1 |
-| Righteous | DVD-Menüs | OFL-1.1 |
-| Yellowtail | DVD-Menüs | Apache-2.0 |
-| Permanent Marker | DVD-Menüs | Apache-2.0 |
+| Orbitron | User interface | OFL-1.1 |
+| Rajdhani | User interface | OFL-1.1 |
+| Share Tech Mono | User interface | OFL-1.1 |
+| Press Start 2P | DVD menus | OFL-1.1 |
+| VT323 | DVD menus | OFL-1.1 |
+| Monoton | DVD menus | OFL-1.1 |
+| Audiowide | DVD menus | OFL-1.1 |
+| Bungee | DVD menus | OFL-1.1 |
+| Russo One | DVD menus | OFL-1.1 |
+| Bangers | DVD menus | OFL-1.1 |
+| Share Tech Mono | DVD menus | OFL-1.1 |
+| Righteous | DVD menus | OFL-1.1 |
+| Yellowtail | DVD menus | Apache-2.0 |
+| Permanent Marker | DVD menus | Apache-2.0 |
 
-## Musik
+## Music
 
-Die Lieder des Brenn-Players («Burn It To A DVD», «from memories to dvd», «laser beam») sind eigene Werke der DVDBurner-Autoren.
+The songs of the burn music player ("Burn Burn Burn", "Burn It To A DVD", "from memories to dvd", "laser beam") are original works of the DVDBurnie authors.
 
-## Windows-Komponenten
+## Windows components
 
-Brennen und ISO-Images über Windows IMAPI2; Oberfläche über Microsoft Edge WebView2 (Bestandteil von Windows). Diese Komponenten werden nicht mitgeliefert.
+Burning and ISO images via Windows IMAPI2; user interface via Microsoft Edge WebView2 (part of Windows). These components are not bundled.
 
-## Rust-Bibliotheken (235)
+## Rust libraries (235)
 
-In `dvdburner.exe` einkompiliert. Lizenztexte: jeweils im Quellpaket auf crates.io.
+Compiled into `dvdburnie.exe`. Licence texts: in each source package on crates.io.
 
-| Crate | Version | Lizenz |
+| Crate | Version | Licence |
 |---|---|---|
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |

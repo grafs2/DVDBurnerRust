@@ -32,53 +32,53 @@ crates = sorted((pkgs[i] for i in seen if pkgs[i]['source']), key=lambda p: (p['
 
 L = []
 w = L.append
-w('# DVDBurner – Lizenzen und Drittkomponenten\n')
-w(f'DVDBurner {version} · Copyright (C) 2026 die DVDBurner-Autoren\n')
-w('DVDBurner ist freie Software: Sie können es unter den Bedingungen der **GNU General Public '
-  'License, Version 3 oder (nach Ihrer Wahl) jeder späteren Version**, weitergeben und/oder '
-  'verändern. Das Programm wird OHNE JEDE GEWÄHRLEISTUNG bereitgestellt. Der vollständige '
-  'Lizenztext liegt als `LICENSE` im Programmordner.\n')
-w('DVDBurner ruft die folgenden Programme als **eigenständige Prozesse** auf; sie liegen im '
-  'Ordner `tools\\` und stehen unter ihren eigenen Lizenzen.\n')
-w('## Mitgelieferte Programme und Bibliotheken\n')
-w('| Komponente | Version | Lizenz | Quellcode |')
+w('# DVDBurnie – Licences and third-party components\n')
+w(f'DVDBurnie {version} · Copyright (C) 2026 the DVDBurnie authors\n')
+w('DVDBurnie is free software: you can redistribute it and/or modify it under the terms of the '
+  '**GNU General Public License, version 3 or (at your option) any later version**. The program '
+  'is provided WITHOUT ANY WARRANTY. The full licence text is included as `LICENSE` in the '
+  'program folder.\n')
+w('DVDBurnie runs the following programs as **separate processes**; they are located in the '
+  '`tools\\` folder and are covered by their own licences.\n')
+w('## Bundled programs and libraries\n')
+w('| Component | Version | Licence | Source code |')
 w('|---|---|---|---|')
 for c in manifest['components']:
     if c['name'].startswith('Font '):
         continue
     w(f"| {c['name']} | {c['version']} | {c['license']} | {c['source']} |")
 w('')
-w('### Quellcode (GPL/LGPL)\n')
-w('Für die unter GPL bzw. LGPL stehenden Komponenten (FFmpeg inkl. x264/x265 und der übrigen '
-  'eingebundenen Bibliotheken, dvdauthor/spumux, FriBidi, libiconv) erhalten Sie den '
-  'vollständigen, entsprechenden Quellcode der hier verwendeten Versionen auf Anfrage – '
-  'mindestens drei Jahre lang ab der letzten Verteilung dieser Version, zum Selbstkostenpreis '
-  'des Datenträgers bzw. kostenlos per Download. Kontakt: siehe «Support» im Store-Eintrag. '
-  'Die Liste der in FFmpeg eingebauten Bibliotheken steht in '
-  '`tools\\licenses\\ffmpeg-gyan-README.txt`.\n')
-w('## Schriften\n')
-w('Alle Schriften stammen aus github.com/google/fonts. SIL Open Font License 1.1 (OFL) bzw. '
-  'Apache License 2.0; die Lizenztexte liegen jeweils neben den Schriftdateien.\n')
-w('| Schrift | Verwendung | Lizenz |')
+w('### Source code (GPL/LGPL)\n')
+w('For the components licensed under the GPL or LGPL (FFmpeg including x264/x265 and the other '
+  'libraries built into it, dvdauthor/spumux, FriBidi, libiconv) you can obtain the complete '
+  'corresponding source code of the versions used here on request – for at least three years '
+  'from the last distribution of this version, for the cost of the storage medium or free of '
+  'charge as a download. Contact: see "Support" in the Store listing. The list of libraries '
+  'built into FFmpeg is in `tools\\licenses\\ffmpeg-gyan-README.txt`.\n')
+w('## Fonts\n')
+w('All fonts come from github.com/google/fonts, under the SIL Open Font License 1.1 (OFL) or the '
+  'Apache License 2.0; the licence texts are next to the font files.\n')
+w('| Font | Used for | Licence |')
 w('|---|---|---|')
 for name, lic in [('Orbitron', 'OFL-1.1'), ('Rajdhani', 'OFL-1.1'), ('Share Tech Mono', 'OFL-1.1')]:
-    w(f'| {name} | Programmoberfläche | {lic} |')
+    w(f'| {name} | User interface | {lic} |')
 for c in manifest['components']:
     if c['name'].startswith('Font '):
-        w(f"| {c['name'][5:]} | DVD-Menüs | {c['license']} |")
+        w(f"| {c['name'][5:]} | DVD menus | {c['license']} |")
 w('')
-w('## Musik\n')
-w('Die Lieder des Brenn-Players («Burn It To A DVD», «from memories to dvd», «laser beam») '
-  'sind eigene Werke der DVDBurner-Autoren.\n')
-w('## Windows-Komponenten\n')
-w('Brennen und ISO-Images über Windows IMAPI2; Oberfläche über Microsoft Edge WebView2 '
-  '(Bestandteil von Windows). Diese Komponenten werden nicht mitgeliefert.\n')
-w(f'## Rust-Bibliotheken ({len(crates)})\n')
-w('In `dvdburner.exe` einkompiliert. Lizenztexte: jeweils im Quellpaket auf crates.io.\n')
-w('| Crate | Version | Lizenz |')
+w('## Music\n')
+songs = sorted((f.stem for f in (root / 'app' / 'ui' / 'mp3').glob('*.mp3')), key=str.lower)
+w('The songs of the burn music player (' + ', '.join(f'"{n}"' for n in songs) + ') '
+  'are original works of the DVDBurnie authors.\n')
+w('## Windows components\n')
+w('Burning and ISO images via Windows IMAPI2; user interface via Microsoft Edge WebView2 '
+  '(part of Windows). These components are not bundled.\n')
+w(f'## Rust libraries ({len(crates)})\n')
+w('Compiled into `dvdburnie.exe`. Licence texts: in each source package on crates.io.\n')
+w('| Crate | Version | Licence |')
 w('|---|---|---|')
 for p in crates:
-    w(f"| {p['name']} | {p['version']} | {p.get('license') or 'siehe Paket'} |")
+    w(f"| {p['name']} | {p['version']} | {p.get('license') or 'see package'} |")
 w('')
 
 out = root / 'app' / 'ui' / 'THIRD_PARTY_NOTICES.md'

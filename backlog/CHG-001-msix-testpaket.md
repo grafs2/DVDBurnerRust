@@ -9,7 +9,7 @@ Fensterrand abgeschnitten → behoben (Layout passt sich an, Fenster wird bei zu
 Bildschirm maximiert).
 
 ## Stand (07.11.2026)
-- `packaging/msix/`: Manifest, Logos, `build-msix.ps1` → `target\msix\DVDBurner_0.1.0.0_x64.msix`
+- `packaging/msix/`: Manifest, Logos, `build-msix.ps1` → `target\msix\DVDBurnie_0.1.0.0_x64.msix`
   (Release-Exe + `tools\` mit ffmpeg/ffprobe, dvdauthor/spumux, tsMuxeR, Schriften)
 - `makeappx pack` ok (Windows SDK 10.0.26100 vorhanden)
 - **Unsigniert installieren geht nicht:** `Add-AppxPackage -AllowUnsigned` → 0x80073D2B
@@ -22,7 +22,7 @@ Bildschirm maximiert).
   Entwicklermodus ein, (c) Partner-Center-Konto + private Paket-Flight (Store signiert,
   Installation über den Store ohne Admin) – siehe CHG-007
 - **Entscheid: (a) privater PC.** `build-msix.ps1` signiert jetzt mit einem Testzertifikat
-  (`packaging/msix/.cert/`, gitignored) und legt `target\msix\DVDBurner-Test\` an
+  (`packaging/msix/.cert/`, gitignored) und legt `target\msix\DVDBurnie-Test\` an
   (msix 128.8 MB inkl. ffmpeg, .cer, `install-test.ps1`, `LIES-MICH.txt` mit Checkliste).
   Signatur geprüft (signtool: Kette ok, Root hier nicht vertraut → erwartet).
 
@@ -38,11 +38,11 @@ ffmpeg-Build und Lizenzen fliesst. Grösstes Risiko des Store-Vorhabens.
 ## Aufgaben
 - [x] `AppxManifest.xml` mit Capability `runFullTrust` (Win32-App), Versionsformat `1.0.0.0`
 - [x] Icons in allen Grössen (44, 150, 310 px usw.)
-- [x] Paket bauen mit `makeappx` (oder MSIX Packaging Tool), Inhalt: `dvdburner.exe` + heutiger `tools\`-Ordner
+- [x] Paket bauen mit `makeappx` (oder MSIX Packaging Tool), Inhalt: `dvdburnie.exe` + heutiger `tools\`-Ordner
 - [~] Mit selbst signiertem Testzertifikat signieren (✓) und lokal installieren (privater PC) (ohne Store)
 - [ ] Testen im Container: Laufwerke erkennen, Medium lesen, ISO bauen (DVD, DVD mit Menü, Blu-ray, Daten)
 - [ ] Testen: Brennen/Löschen über IMAPI2 auf DVD-RW
-- [ ] Prüfen: Installationsordner schreibgeschützt → Arbeitsordner `%TEMP%\DVDBurner` funktioniert
+- [ ] Prüfen: Installationsordner schreibgeschützt → Arbeitsordner `%TEMP%\DVDBurnie` funktioniert
 - [ ] WebView2: nur vorinstallierte Runtime verwenden (Bootstrapper geht in MSIX nicht)
 - [ ] Keine Konsolenfenster (CREATE_NO_WINDOW), keine Adminrechte
 

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
+use burner_core::audio_cd::{self, AudioCdJob, AudioInfo, CdLength};
 use burner_core::burn::{
     default_burner, select_drive, BurnOptions, BurnPhase, BurnProgress, DriveInfo, ProgressFn,
 };
@@ -124,6 +125,62 @@ enum Cmd {
         /// Videos in playing order; wildcards like `*.mp4` are expanded.
         inputs: Vec<PathBuf>,
     },
+    /// Create an audio CD for CD players (burn it and/or save it as BIN/CUE).
+    ///
+    /// Texts default to the files' tags (title, artist, album, composer,
+    /// ISRC). CD-Text, ISRC and UPC/EAN need a drive with disc-at-once.
+    Audio {
+        /// Album title (CD-Text); default: album tag.
+        #[arg(long)]
+        title: Option<String>,
+        /// Album performer; default: album artist tag.
+        #[arg(long)]
+        performer: Option<String>,
+        #[arg(long, default_value = "")]
+        songwriter: String,
+        #[arg(long, default_value = "")]
+        composer: String,
+        #[arg(long, default_value = "")]
+        arranger: String,
+        /// Free text message (CD-Text).
+        #[arg(long, default_value = "")]
+        message: String,
+        /// Genre, e.g. "Rock" (CD-Text genre code + text); default: genre tag.
+        #[arg(long)]
+        genre: Option<String>,
+        /// UPC/EAN barcode (12/13 digits), written as Media Catalog Number.
+        #[arg(long, default_value = "")]
+        upc: String,
+        /// Catalogue number of the publisher (CD-Text disc id).
+        #[arg(long, default_value = "")]
+        disc_id: String,
+        /// Pause between tracks in seconds (0 = gapless, standard 2).
+        #[arg(long, default_value_t = 2.0)]
+        pause: f64,
+        /// Do not write CD-Text.
+        #[arg(long)]
+        no_cd_text: bool,
+        /// Mark the tracks as "digital copy prohibited".
+        #[arg(long)]
+        no_copy: bool,
+        /// Blank length in minutes.
+        #[arg(long, value_enum, default_value_t = CdLen::Min80)]
+        length: CdLen,
+        /// Assumed duration per track in seconds for dry runs without ffprobe.
+        #[arg(long)]
+        duration: Option<f64>,
+        /// Save as BIN/CUE (album.cue → album.bin + album.cue + album.cdt).
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        burn: BurnArgs,
+        /// Order of wildcard matches (explicit files keep their position).
+        #[arg(long, value_enum, default_value_t = Sort::Name)]
+        sort: Sort,
+        /// Audio files (MP3, FLAC, WAV, M4A, OGG …) in playing order;
+        /// folders and wildcards are expanded.
+        inputs: Vec<PathBuf>,
+    },
     /// Burn an existing image file.
     Burn {
         /// Drive (index from `burner drives`, drive letter like `E:`, or id).
@@ -141,7 +198,7 @@ enum Cmd {
         /// List the available designs.
         #[arg(long)]
         list: bool,
-        #[arg(long, default_value = "Ferien 2025")]
+        #[arg(long, default_value = "Holiday 2025")]
         title: String,
         /// Background image instead of the design's own background.
         #[arg(long, value_name = "BILD")]
@@ -206,6 +263,16 @@ impl From<Media> for MediaSize {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum CdLen {
+    /// 74 min / 650 MB
+    #[value(name = "74")]
+    Min74,
+    /// 80 min / 700 MB
+    #[value(name = "80")]
+    Min80,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Sort {
     /// File name, numbers by value (Tag 2 before Tag 10).
     Name,
@@ -254,6 +321,61 @@ fn main() -> Result<()> {
             image,
         } => burn(&drive, &image, &flags, dry),
         Cmd::Erase { drive, full, yes } => erase(&drive, full, yes, dry),
+        Cmd::Audio {
+            title,
+            performer,
+            songwriter,
+            composer,
+            arranger,
+            message,
+            genre,
+            upc,
+            disc_id,
+            pause,
+            no_cd_text,
+            no_copy,
+            length,
+            duration,
+            out,
+            burn: b,
+            sort,
+            inputs,
+        } => {
+            let infos = analyze_audio(&tb, &inputs, duration, dry, sort.into())?;
+            let mut album = audio_cd::album_from_infos(&infos);
+            if let Some(t) = title {
+                album.text.title = t;
+            }
+            if let Some(p) = performer {
+                album.text.performer = p;
+            }
+            if let Some(g) = genre {
+                album.genre = g;
+            }
+            if !composer.is_empty() {
+                album.text.composer = composer;
+            }
+            album.text.songwriter = songwriter;
+            album.text.arranger = arranger;
+            album.text.message = message;
+            album.upc_ean = upc;
+            album.disc_id = disc_id;
+            album.cd_text = !no_cd_text;
+            album.copy_permitted = !no_copy;
+            let job = AudioCdJob {
+                album,
+                tracks: infos
+                    .iter()
+                    .map(|i| audio_cd::track_from_info(i, pause))
+                    .collect(),
+                length: match length {
+                    CdLen::Min74 => CdLength::Min74,
+                    CdLen::Min80 => CdLength::Min80,
+                },
+                work_dir: cli.work_dir,
+            };
+            audio(&tb, &job, out.as_deref(), &b, dry)
+        }
         Cmd::MenuPreview {
             theme,
             list,
@@ -272,7 +394,7 @@ fn main() -> Result<()> {
         } => {
             let inputs = inputs::expand(&inputs, sort.into())?;
             if inputs.len() > 1 {
-                println!("{} Einträge:", inputs.len());
+                println!("{} entries:", inputs.len());
                 for i in &inputs {
                     println!("  {}", i.display());
                 }
@@ -332,7 +454,7 @@ fn main() -> Result<()> {
             let plan = Planner::new(&tb, dry).plan(&job, &videos)?;
             if let Some(kbps) = plan.video_kbps {
                 println!(
-                    "DVD: PAL 720×576, {} – Video {kbps} kbit/s, Qualität: {}\n",
+                    "DVD: PAL 720×576, {} – Video {kbps} kbit/s, quality: {}\n",
                     aspect.as_ffmpeg(),
                     capacity::dvd_quality_hint(kbps)
                 );
@@ -341,7 +463,7 @@ fn main() -> Result<()> {
             if !dry && !keep_work {
                 pipeline::remove_temp(&plan);
             }
-            println!("Tipp: Image vor dem Brennen in VLC prüfen (Medien → Disc öffnen → ISO).");
+            println!("Tip: check the image in VLC before burning (Media → Open Disc → ISO).");
             burn_after(&b, &job.image, dry)
         }
         Cmd::Bluray {
@@ -370,7 +492,7 @@ fn main() -> Result<()> {
             let plan = Planner::new(&tb, dry).plan(&job, &videos)?;
             if let Some(kbps) = plan.video_kbps {
                 println!(
-                    "Blu-ray: {} – Video {kbps} kbit/s, Qualität: {}
+                    "Blu-ray: {} – Video {kbps} kbit/s, quality: {}
 ",
                     bluray::choose_bd_format(&videos).label(),
                     capacity::bluray_quality_hint(kbps)
@@ -419,9 +541,199 @@ fn analyze_all(
         SortOrder::Date => inputs::sort_within_groups(analysed, VideoInfo::date_key),
     };
     if dry && out.iter().any(|v| v.video_codec == "?") {
-        println!("(Dry-Run: nicht analysierbare Eingaben als 16:9 / {assumed:.0} s angenommen)\n");
+        println!(
+            "(dry run: inputs that cannot be analysed are assumed to be 16:9 / {assumed:.0} s)\n"
+        );
     }
     Ok(out)
+}
+
+/// Expand folders / wildcards and analyse the audio files.
+fn analyze_audio(
+    tb: &Toolbox,
+    args: &[PathBuf],
+    duration: Option<f64>,
+    dry: bool,
+    sort: SortOrder,
+) -> Result<Vec<AudioInfo>> {
+    let args = inputs::expand_dropped_with(args, audio_cd::is_audio_file);
+    let paths = inputs::expand(&args, sort)?;
+    if paths.is_empty() {
+        return Err(burner_core::Error::NoInput.into());
+    }
+    let can_probe = tb.find(Tool::Ffprobe).is_some();
+    let mut out = Vec::with_capacity(paths.len());
+    for p in paths {
+        if dry && (!can_probe || !p.is_file()) {
+            out.push(AudioInfo::assumed(&p, duration.unwrap_or(240.0)));
+        } else {
+            out.push(audio_cd::analyze(tb, &p)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Decode, lay out and burn / save an audio CD.
+fn audio(
+    tb: &Toolbox,
+    job: &AudioCdJob,
+    out: Option<&Path>,
+    b: &BurnArgs,
+    dry: bool,
+) -> Result<()> {
+    if out.is_none() && b.drive.is_none() {
+        bail!("nothing to do: give --out album.cue and/or --burn <drive>");
+    }
+    let or = |s: &str, d: &'static str| {
+        if s.is_empty() {
+            d.to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    let a = &job.album.text;
+    println!(
+        "Album:  {} – {}",
+        or(&a.title, "(no title)"),
+        or(&a.performer, "(no performer)")
+    );
+    for (i, t) in job.tracks.iter().enumerate() {
+        println!(
+            "{:>2}. {:<40} {:<24} {:>8}  {}",
+            i + 1,
+            shorten(&t.text.title, 40),
+            shorten(&t.text.performer, 24),
+            hms(t.duration_s),
+            t.isrc
+        );
+    }
+    let lay = audio_cd::layout_estimate(job);
+    println!(
+        "    {:<40} {:<24} {:>8}  of {} min{}\n",
+        "Total (incl. pauses)",
+        "",
+        hms(lay.total_sectors as f64 / 75.0),
+        job.length.sectors() / 75 / 60,
+        if lay.gap_mode == audio_cd::GapMode::Gapless {
+            ", gapless"
+        } else {
+            ""
+        }
+    );
+    audio_cd::validate(job)?;
+
+    let runner = Runner::new(dry);
+    let cmds = audio_cd::decode_commands(tb, job, dry)?;
+    if !dry {
+        std::fs::create_dir_all(&job.work_dir)?;
+    }
+    let total = cmds.len() + 1;
+    let mut bar = Bar::new();
+    for (i, c) in cmds.iter().enumerate() {
+        bar.restart();
+        println!("[{}/{total}] {}", i + 1, c.description);
+        if dry {
+            println!("      {c}");
+        }
+        runner.run(c, &mut |f| {
+            let eta = bar.eta(f);
+            bar.draw(f, &eta);
+        })?;
+        bar.finish();
+    }
+    println!("[{total}/{total}] Lay out tracks (sectors, pauses)");
+    if dry {
+        if let Some(cue) = out {
+            println!("      → {} (+ .bin, .cdt)", cue.display());
+        }
+        if let Some(d) = &b.drive {
+            println!("[burn] audio CD → drive {d}");
+        }
+        return Ok(());
+    }
+    let disc = audio_cd::prepare(job, &mut |f| bar.draw(f, ""))?;
+    bar.finish();
+    let mut result = Ok(());
+    if let Some(cue) = out {
+        result = audio_cd::write_bin_cue(job, &disc, cue, &mut |d, t| {
+            let f = if t == 0 { 1.0 } else { d as f64 / t as f64 };
+            bar.draw(f, &format!("{} / {}", mb(d), mb(t)));
+        })
+        .map(|_| println!("\nImage: {}", cue.display()))
+        .map_err(Into::into);
+        bar.finish();
+    }
+    if result.is_ok() {
+        if let Some(d) = &b.drive {
+            result = burn_audio(d, &disc, &b.flags);
+        }
+    }
+    for t in &disc.tracks {
+        let _ = std::fs::remove_file(&t.pcm);
+    }
+    result
+}
+
+fn burn_audio(sel: &str, disc: &audio_cd::PreparedDisc, flags: &BurnFlags) -> Result<()> {
+    let drive = find_drive(sel)?;
+    println!(
+        "Drive:    {} {}",
+        drive.mount_points.join(" "),
+        drive.display_name
+    );
+    println!("Disc:     {}", media_line(&drive));
+    println!(
+        "Content:  {} tracks, {}{}",
+        disc.tracks.len(),
+        hms(disc.duration_s()),
+        if disc.cd_text.is_empty() {
+            ""
+        } else {
+            ", CD-Text"
+        }
+    );
+    if !flags.yes && !confirm("Burn audio CD now?")? {
+        bail!("cancelled");
+    }
+    println!("Burning – do not open the drive or interrupt the process.");
+    let state = Arc::new(Mutex::new((Bar::new(), None::<BurnPhase>)));
+    let s = Arc::clone(&state);
+    let on_progress: ProgressFn = Arc::new(move |p: BurnProgress| {
+        let Ok(mut guard) = s.lock() else { return };
+        let (bar, phase) = &mut *guard;
+        if *phase != Some(p.phase) {
+            *phase = Some(p.phase);
+            bar.restart();
+            if p.phase != BurnPhase::Completed {
+                println!("  · {}", p.phase.label());
+            }
+        }
+        if let Some(f) = p.fraction.filter(|_| p.phase == BurnPhase::Writing) {
+            let eta = bar.eta(f);
+            bar.draw(f, &eta);
+        }
+    });
+    let opts = BurnOptions {
+        verify: flags.verify,
+        speed: None,
+    };
+    let notes = default_burner().burn_audio(&drive, disc, &opts, on_progress);
+    if let Ok(mut g) = state.lock() {
+        g.0.finish();
+    }
+    for n in notes? {
+        println!("Note: {n}");
+    }
+    println!("Done – the disc can be removed.");
+    Ok(())
+}
+
+fn shorten(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        format!("{}...", s.chars().take(n - 3).collect::<String>())
+    } else {
+        s.to_string()
+    }
 }
 
 fn print_videos(videos: &[VideoInfo]) {
@@ -442,15 +754,13 @@ fn print_videos(videos: &[VideoInfo]) {
             v.dar,
             v.fps,
             v.video_codec,
-            if v.has_audio { "Ton" } else { "ohne Ton" }
+            if v.has_audio { "audio" } else { "no audio" }
         );
     }
     let total: f64 = videos.iter().map(|v| v.duration_s).sum();
     println!("    {:<40} {:<17} {:>9}", "Total", "", hms(total));
     if videos.iter().any(|v| v.recorded.is_none()) {
-        println!(
-            "    (* = kein Aufnahmedatum in der Datei, Änderungsdatum verwendet; Zeiten in UTC)"
-        );
+        println!("    (* = no recording date in the file, modification date used; times in UTC)");
     }
     println!();
 }
@@ -471,14 +781,14 @@ fn menu_preview(
         return Ok(());
     }
     let ffmpeg = tb.resolve(Tool::Ffmpeg, false)?;
-    let fonts = menu::find_fonts(tb.local_dir.as_deref()).context("keine Schriftart gefunden")?;
+    let fonts = menu::find_fonts(tb.local_dir.as_deref()).context("no font found")?;
     let names = if names.is_empty() {
         [
-            "Ankunft am See",
-            "Bootsfahrt",
-            "Geburtstag Oma",
-            "Wanderung Maggiatal",
-            "Abschied",
+            "Arrival at the lake",
+            "Boat trip",
+            "Grandma's birthday",
+            "Hike in the valley",
+            "Goodbye",
         ]
         .map(String::from)
         .to_vec()
@@ -583,11 +893,11 @@ fn burn_after(b: &BurnArgs, image: &Path, dry: bool) -> Result<()> {
 fn drives() -> Result<()> {
     let drives = default_burner().list_drives()?;
     if drives.is_empty() {
-        println!("Keine Brenner gefunden.");
+        println!("No burners found.");
     }
     for (i, d) in drives.iter().enumerate() {
         println!("[{i}] {}  {}", d.mount_points.join(" "), d.display_name);
-        println!("    Medium: {}", media_line(d));
+        println!("    Disc:   {}", media_line(d));
         println!("    Id:     {}", d.id);
     }
     Ok(())
@@ -595,10 +905,10 @@ fn drives() -> Result<()> {
 
 fn media_line(d: &DriveInfo) -> String {
     match &d.media {
-        None => "keins".into(),
+        None => "none".into(),
         Some(m) if !m.supported => format!("{} ({})", m.kind, m.status_text()),
         Some(m) => format!(
-            "{} – {} – {} frei von {}",
+            "{} – {} – {} free of {}",
             m.kind,
             m.status_text(),
             mb(m.free_bytes),
@@ -617,10 +927,10 @@ fn find_drive(sel: &str) -> Result<DriveInfo> {
 fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
     if dry {
         println!(
-            "[burn] {} → Laufwerk {sel}{}",
+            "[burn] {} → drive {sel}{}",
             image.display(),
             if flags.verify {
-                " (mit Verifikation)"
+                " (with verification)"
             } else {
                 ""
             }
@@ -633,11 +943,11 @@ fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
     let drive = find_drive(sel)?;
     println!("Image:    {} ({})", image.display(), mb(size));
     println!(
-        "Laufwerk: {} {}",
+        "Drive:    {} {}",
         drive.mount_points.join(" "),
         drive.display_name
     );
-    println!("Medium:   {}", media_line(&drive));
+    println!("Disc:     {}", media_line(&drive));
     match &drive.media {
         None => return Err(burner_core::Error::NoMedia.into()),
         Some(m) if m.free_bytes < size && !m.rewritable => {
@@ -649,10 +959,10 @@ fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
         }
         _ => {}
     }
-    if !flags.yes && !confirm("Jetzt brennen?")? {
-        bail!("abgebrochen");
+    if !flags.yes && !confirm("Burn now?")? {
+        bail!("cancelled");
     }
-    println!("Brenne – Laufwerk nicht öffnen und den Vorgang nicht abbrechen.");
+    println!("Burning – do not open the drive or interrupt the process.");
     let opts = BurnOptions {
         verify: flags.verify,
         speed: None,
@@ -672,7 +982,7 @@ fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
         }
         if let Some(f) = p.fraction.filter(|_| p.phase == BurnPhase::Writing) {
             let eta = match p.remaining_s {
-                Some(r) => format!("noch {}", progress::mmss(r.into())),
+                Some(r) => format!("{} left", progress::mmss(r.into())),
                 None => bar.eta(f),
             };
             bar.draw(f, &eta);
@@ -683,41 +993,37 @@ fn burn(sel: &str, image: &Path, flags: &BurnFlags, dry: bool) -> Result<()> {
         guard.0.finish();
     }
     result?;
-    println!("Fertig – Disc kann entnommen werden.");
+    println!("Done – the disc can be removed.");
     Ok(())
 }
 
 fn erase(sel: &str, full: bool, yes: bool, dry: bool) -> Result<()> {
-    let mode = if full { "vollständig" } else { "schnell" };
+    let mode = if full { "full" } else { "quick" };
     if dry {
-        println!("[erase] Laufwerk {sel} ({mode})");
+        println!("[erase] drive {sel} ({mode})");
         return Ok(());
     }
     let drive = find_drive(sel)?;
     println!(
-        "Laufwerk: {} {}",
+        "Drive:    {} {}",
         drive.mount_points.join(" "),
         drive.display_name
     );
-    println!("Medium:   {}", media_line(&drive));
-    if !yes
-        && !confirm(&format!(
-            "Medium {mode} löschen? Alle Daten gehen verloren."
-        ))?
-    {
-        bail!("abgebrochen");
+    println!("Disc:     {}", media_line(&drive));
+    if !yes && !confirm(&format!("Erase disc ({mode})? All data will be lost."))? {
+        bail!("cancelled");
     }
     default_burner().erase(&drive, full)?;
-    println!("Gelöscht.");
+    println!("Erased.");
     Ok(())
 }
 
 fn confirm(question: &str) -> Result<bool> {
-    print!("{question} Zum Bestätigen 'ja' eingeben: ");
+    print!("{question} Type 'yes' to confirm: ");
     std::io::stdout().flush()?;
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;
-    Ok(line.trim().eq_ignore_ascii_case("ja"))
+    Ok(line.trim().eq_ignore_ascii_case("yes"))
 }
 
 fn mb(bytes: u64) -> String {
@@ -754,7 +1060,7 @@ fn doctor(tb: &Toolbox) -> Result<()> {
             (Some(_), _) => "OK  ",
             (None, true) => {
                 missing_required = true;
-                "FEHLT"
+                "MISSING"
             }
             (None, false) => "opt.",
         };
@@ -766,7 +1072,7 @@ fn doctor(tb: &Toolbox) -> Result<()> {
         );
     }
     if missing_required {
-        println!("\nFehlende Tools in den Ordner `tools/` legen oder in den PATH aufnehmen.");
+        println!("\nPut missing tools into the `tools/` folder or on the PATH.");
     }
     Ok(())
 }

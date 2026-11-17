@@ -88,6 +88,11 @@ pub fn is_video_file(p: &Path) -> bool {
 /// folders are replaced by the video files directly inside them, in natural
 /// name order.
 pub fn expand_dropped(paths: &[PathBuf]) -> Vec<PathBuf> {
+    expand_dropped_with(paths, is_video_file)
+}
+
+/// Like [`expand_dropped`], folders are replaced by the files `keep` accepts.
+pub fn expand_dropped_with(paths: &[PathBuf], keep: fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths {
         if p.is_dir() {
@@ -96,7 +101,7 @@ pub fn expand_dropped(paths: &[PathBuf]) -> Vec<PathBuf> {
                 .flatten()
                 .flatten()
                 .map(|e| e.path())
-                .filter(|f| f.is_file() && is_video_file(f))
+                .filter(|f| f.is_file() && keep(f))
                 .collect();
             files.sort_by(|a, b| natural_cmp(&file_key(a), &file_key(b)));
             out.extend(files);

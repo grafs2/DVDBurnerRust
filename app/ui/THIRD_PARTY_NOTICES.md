@@ -42,7 +42,7 @@ All fonts come from github.com/google/fonts, under the SIL Open Font License 1.1
 
 ## Music
 
-The songs of the burn music player ("Burn Burn Burn", "Burn It To A DVD", "from memories to dvd", "laser beam") are original works of the DVDBurnie authors.
+The songs of the burn music player ("Burn Burn Burn", "Burn It To A DVD", "from memories to dvd", "laser beam") are original works of the DVDBurnie authors. All rights reserved – they are not covered by the GPL and may only be used as part of DVDBurnie.
 
 ## Windows components
 

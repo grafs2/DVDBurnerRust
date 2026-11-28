@@ -70,7 +70,8 @@ w('')
 w('## Music\n')
 songs = sorted((f.stem for f in (root / 'app' / 'ui' / 'mp3').glob('*.mp3')), key=str.lower)
 w('The songs of the burn music player (' + ', '.join(f'"{n}"' for n in songs) + ') '
-  'are original works of the DVDBurnie authors.\n')
+  'are original works of the DVDBurnie authors. All rights reserved – they are not covered '
+  'by the GPL and may only be used as part of DVDBurnie.\n')
 w('## Windows components\n')
 w('Burning and ISO images via Windows IMAPI2; user interface via Microsoft Edge WebView2 '
   '(part of Windows). These components are not bundled.\n')

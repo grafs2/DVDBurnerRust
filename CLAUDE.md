@@ -200,4 +200,10 @@ mitdenken:
    **Brennen auf CD-R und Anzeige des CD-Texts im Player noch nicht getestet**
 9. 🟡 Paketierung für den Microsoft Store (Details: `backlog/`): MSIX mit Tools aus dem
    Manifest ✅, GPL-Entscheid ✅, Notices + «Über»-Dialog ✅, Schriften lokal ✅;
-   offen: Quellcode-Angebot/Kontakt, Store-Eintrag (CHG-006), Partner Center (CHG-007)
+   **Version 1.0.0 im Partner Center eingereicht** (28.11.2026, Identität `SteveStar.DVDBurnie`
+   aus `packaging/msix/store-identity.json`): `build-msix.ps1 -Store -Version 1.0.0.0` →
+   `.msixupload`; Store-Texte, runFullTrust-Begründung, Screenshots in `packaging/store/`
+   (Screenshots neu: `make_scenes.py` + `make_screenshots.py`, echte Menü-Vorschauen via
+   `burner menu-preview --durations`). Datenschutz als Text im Partner Center (`docs/privacy.md`).
+   Jede neue Einreichung braucht eine höhere Version (Cargo-Version + `-Version x.y.z.0`).
+   Offen: WACK-Lauf, Zertifizierungsergebnis, Quellcode-Angebot/Kontakt

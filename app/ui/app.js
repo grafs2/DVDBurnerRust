@@ -488,7 +488,7 @@ async function showAboutDoc(doc) {
 $('about').addEventListener('click', async () => {
   let version = '–';
   try {
-    version = IS_TAURI ? await tauri.app.getVersion() : '0.1.0 (preview)';
+    version = IS_TAURI ? await tauri.app.getVersion() : '1.0.0 (preview)';
   } catch (e) {
     console.warn('version', e);
   }

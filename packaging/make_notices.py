@@ -6,11 +6,12 @@ the bundled UI fonts and `cargo metadata` (Rust crates of the GUI).
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else '.').resolve()
 manifest = json.loads((root / 'packaging' / 'tools-manifest.json').read_text(encoding='utf-8'))
-version = '0.1.0'
+version = tomllib.loads((root / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version']
 
 meta = json.loads(subprocess.run(
     ['cargo', 'metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-msvc'],

@@ -37,3 +37,20 @@ ausführen – es fragt einmal nach Adminrechten, trägt das Zertifikat in
 
 Für den Store signiert Microsoft beim Einreichen; dann liefert Partner Center
 `Identity Name` und `Publisher`.
+
+## Store-Paket (CHG-007)
+
+1. In Partner Center den App-Namen reservieren, dann unter *Product management →
+   Product identity* die drei Werte ablesen.
+2. `store-identity.example.json` nach `store-identity.json` kopieren und
+   `identityName` (Package/Identity/Name), `publisher` (`CN=…`) und
+   `publisherDisplayName` eintragen.
+3. Bauen (Version muss auf `.0` enden, bei jedem Upload höher als die letzte):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File packaging\msix\build-msix.ps1 -Store -Version 1.0.0.0
+   ```
+
+   Ergebnis: `target\msix\store\DVDBurnie_<Version>_x64.msixupload` (unsigniert –
+   Microsoft signiert nach der Zertifizierung) plus die `.msix` daneben für den WACK-Test
+   (`appcert.exe`, Windows App Certification Kit, braucht Adminrechte).

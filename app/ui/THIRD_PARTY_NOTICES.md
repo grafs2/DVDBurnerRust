@@ -1,6 +1,6 @@
 # DVDBurnie – Licences and third-party components
 
-DVDBurnie 0.1.0 · Copyright (C) 2026 the DVDBurnie authors
+DVDBurnie 1.0.0 · Copyright (C) 2026 the DVDBurnie authors
 
 DVDBurnie is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License, version 3 or (at your option) any later version**. The program is provided WITHOUT ANY WARRANTY. The full licence text is included as `LICENSE` in the program folder.
 
@@ -48,7 +48,7 @@ The songs of the burn music player ("Burn Burn Burn", "Burn It To A DVD", "from 
 
 Burning and ISO images via Windows IMAPI2; user interface via Microsoft Edge WebView2 (part of Windows). These components are not bundled.
 
-## Rust libraries (235)
+## Rust libraries (236)
 
 Compiled into `dvdburnie.exe`. Licence texts: in each source package on crates.io.
 
@@ -125,6 +125,7 @@ Compiled into `dvdburnie.exe`. Licence texts: in each source package on crates.i
 | hex | 0.4.3 | MIT OR Apache-2.0 |
 | html5ever | 0.39.0 | MIT OR Apache-2.0 |
 | http | 1.5.0 | MIT OR Apache-2.0 |
+| http-range | 0.1.6 | MIT |
 | ico | 0.6.0 | MIT |
 | icu_collections | 2.4.0 | Unicode-3.0 |
 | icu_locale_core | 2.4.0 | Unicode-3.0 |

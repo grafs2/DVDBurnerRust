@@ -21,11 +21,21 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File packaging\msix\build-msix.ps1
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File packaging\msix\build-msix.ps1 -Store -Version 1.0.0.0
+  Store package: Identity Name / Publisher / PublisherDisplayName come from
+  packaging\msix\store-identity.json (Partner Center > Product identity).
+  The package stays unsigned - Microsoft signs it after certification.
+  Result: target\msix\store\DVDBurnie_<version>_x64.msixupload
 #>
 param(
-    [string]$Version = '0.1.0.0',
+    [string]$Version = '1.0.0.0',
     [string]$Subject = 'CN=DVDBurnerRust Test',
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    # Store package: unsigned, identity from store-identity.json, output .msixupload
+    [switch]$Store,
+    [string]$IdentityFile = (Join-Path $PSScriptRoot 'store-identity.json')
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
@@ -33,6 +43,22 @@ $here = $PSScriptRoot
 $out = Join-Path $root 'target\msix'
 $layout = Join-Path $out 'layout'
 $certDir = Join-Path $here '.cert'
+
+$identityName = 'DVDBurnie.DVDBurnie'
+$publisher = $Subject
+$publisherDisplay = 'DVDBurnie'
+if ($Store) {
+    if (-not (Test-Path $IdentityFile)) {
+        throw "$IdentityFile fehlt - Vorlage store-identity.example.json kopieren und mit den Werten aus Partner Center (Product identity) fuellen"
+    }
+    $id = Get-Content $IdentityFile -Raw -Encoding utf8 | ConvertFrom-Json
+    $identityName = $id.identityName
+    $publisher = $id.publisher
+    $publisherDisplay = $id.publisherDisplayName
+    if (-not $identityName -or -not $publisher -or -not $publisherDisplay) { throw "$IdentityFile unvollstaendig (identityName, publisher, publisherDisplayName)" }
+    if ($publisher -notmatch '^CN=') { throw "publisher muss mit CN= beginnen (z. B. CN=12345678-ABCD-...)" }
+    if ($Version -notmatch '^\d+\.\d+\.\d+\.0$') { throw "Store-Version muss auf .0 enden (z. B. 1.0.0.0), ist $Version" }
+}
 
 function Find-SdkTool([string]$name) {
     $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
@@ -83,7 +109,9 @@ Copy-Item $exe $layout
 Copy-Item (Join-Path $here 'Assets') $layout -Recurse
 (Get-Content (Join-Path $here 'AppxManifest.xml') -Raw) `
     -replace '__VERSION__', $Version `
-    -replace '__PUBLISHER__', [Security.SecurityElement]::Escape($Subject) |
+    -replace '__IDENTITY_NAME__', [Security.SecurityElement]::Escape($identityName) `
+    -replace '__PUBLISHER_DISPLAY__', [Security.SecurityElement]::Escape($publisherDisplay) `
+    -replace '__PUBLISHER__', [Security.SecurityElement]::Escape($publisher) |
     Set-Content (Join-Path $layout 'AppxManifest.xml') -Encoding utf8
 
 # tools\ exactly as listed in packaging\tools-manifest.json (SHA256-checked)
@@ -103,10 +131,34 @@ foreach ($c in $manifest.components) {
 Copy-Item (Join-Path $root 'LICENSE') $layout
 Copy-Item (Join-Path $root 'app\ui\THIRD_PARTY_NOTICES.md') $layout
 
-# --- pack + sign
-$msix = Join-Path $out "DVDBurnie_${Version}_x64.msix"
+# --- pack
+if ($Store) {
+    $storeOut = Join-Path $out 'store'
+    New-Item -ItemType Directory -Force $storeOut | Out-Null
+    $msix = Join-Path $storeOut "DVDBurnie_${Version}_x64.msix"
+} else {
+    $msix = Join-Path $out "DVDBurnie_${Version}_x64.msix"
+}
 & (Find-SdkTool 'makeappx.exe') pack /o /d $layout /p $msix | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
+
+if ($Store) {
+    # .msixupload = zip containing the unsigned .msix (Partner Center upload format)
+    $upload = [IO.Path]::ChangeExtension($msix, '.msixupload')
+    if (Test-Path $upload) { Remove-Item $upload -Force }
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::Open($upload, 'Create')
+    try {
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $msix, (Split-Path $msix -Leaf), 'Optimal') | Out-Null
+    } finally { $zip.Dispose() }
+    $size = '{0:N1} MB' -f ((Get-Item $upload).Length / 1MB)
+    Write-Host "Store-Paket (unsigniert): $upload ($size)"
+    Write-Host "Identitaet: $identityName / $publisher / $publisherDisplay, Version $Version"
+    Write-Host 'Vor dem Hochladen: WACK (appcert.exe) auf die .msix laufen lassen.'
+    return
+}
+
+# --- sign
 $cert = Get-TestCert
 & (Find-SdkTool 'signtool.exe') sign /q /fd SHA256 /f $cert.Pfx /p $cert.Password $msix
 if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }

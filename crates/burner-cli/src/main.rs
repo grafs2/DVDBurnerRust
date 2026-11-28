@@ -206,6 +206,9 @@ enum Cmd {
         /// Output directory.
         #[arg(long, short, default_value = ".")]
         out: PathBuf,
+        /// Title durations in seconds, comma-separated (default: sample values).
+        #[arg(long, value_delimiter = ',')]
+        durations: Vec<f64>,
         /// Example title names (default: a few sample names).
         names: Vec<String>,
     },
@@ -382,8 +385,18 @@ fn main() -> Result<()> {
             title,
             bg,
             out,
+            durations,
             names,
-        } => menu_preview(&tb, &theme, list, &title, bg.as_deref(), &out, names),
+        } => menu_preview(
+            &tb,
+            &theme,
+            list,
+            &title,
+            bg.as_deref(),
+            &out,
+            names,
+            durations,
+        ),
         Cmd::Data {
             label,
             media,
@@ -765,6 +778,7 @@ fn print_videos(videos: &[VideoInfo]) {
     println!();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_preview(
     tb: &Toolbox,
     theme: &str,
@@ -773,6 +787,7 @@ fn menu_preview(
     bg: Option<&Path>,
     out: &Path,
     names: Vec<String>,
+    durations: Vec<f64>,
 ) -> Result<()> {
     if list {
         for t in &menu_theme::THEMES {
@@ -795,7 +810,9 @@ fn menu_preview(
     } else {
         names
     };
-    let durations: Vec<f64> = (0..names.len()).map(|i| 95.0 + 137.0 * i as f64).collect();
+    let durations: Vec<f64> = (0..names.len())
+        .map(|i| durations.get(i).copied().unwrap_or(95.0 + 137.0 * i as f64))
+        .collect();
     let themes: Vec<&menu_theme::Theme> = if theme == "all" {
         menu_theme::THEMES.iter().collect()
     } else {

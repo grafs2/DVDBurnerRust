@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy to store-identity.json and fill in from Partner Center > App > Product management > Product identity",
+  "identityName": "12345Publisher.DVDBurnie",
+  "publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "publisherDisplayName": "Your Publisher Name"
+}

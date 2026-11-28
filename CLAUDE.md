@@ -206,5 +206,6 @@ mitdenken:
    (Screenshots neu: `make_scenes.py` + `make_screenshots.py`, echte Menü-Vorschauen via
    `burner menu-preview --durations`). Datenschutz als Text im Partner Center (`docs/privacy.md`).
    Jede neue Einreichung braucht eine höhere Version (Cargo-Version + `-Version x.y.z.0`).
-   Offen: Repo public schalten (GPL-Quellcode-Angebot, CHG-005), Support-Kontakt (CHG-006),
+   Repo github.com/grafs2/DVDBurnerRust ist public (28.11.2026). Offen: Quellcode der GPL-Tools
+   spiegeln/verlinken (CHG-005), Support-Kontakt (CHG-006),
    Rest-Tests aus dem Paket (CHG-001/004), optional WACK vor dem nächsten Update

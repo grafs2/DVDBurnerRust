@@ -13,8 +13,8 @@
 ## Noch offen
 - [ ] Kontakt für das Quellcode-Angebot festlegen (heute: «siehe Support im Store-Eintrag»)
       → zusammen mit CHG-006 (Support-Kontakt)
-- [ ] Einfachste GPL-Erfüllung: eigenen Quellcode öffentlich machen (GitHub-Repo `grafs2/DVDBurnerRust`;
-      README mit Lizenzabschnitt, Musik/Logo «all rights reserved» ✅ 28.11.2026, Public-Schalten offen) und dort
+- [~] Einfachste GPL-Erfüllung: eigenen Quellcode öffentlich machen – ✅ Repo `grafs2/DVDBurnerRust` public seit
+      28.11.2026 (README mit Lizenzabschnitt, Musik/Logo «all rights reserved»); offen: dort
       die Quellpakete von FFmpeg (Commit bf1b838f2a + gyan-Bibliotheken), dvdauthor 0.7.2 und
       der DVDStyler-3.2.1-Bibliotheken spiegeln
 - [ ] Lizenz von dvdauthor (GPL-2.0-or-later?) im Quellpaket nachprüfen

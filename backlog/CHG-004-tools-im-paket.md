@@ -1,6 +1,6 @@
 # CHG-004 – Alle Tools und Schriften ins Paket
 
-**Status:** 🟡 umgesetzt, Test auf PC ohne ffmpeg offen · **Abhängig von:** CHG-001
+**Status:** ✅ erledigt – Tools sind im Store-Paket 1.0.0 (live seit 28.11.2026); Rest-Test unten · **Abhängig von:** CHG-001
 
 ## Stand (07.11.2026)
 - `packaging/tools-manifest.json`: 38 Dateien mit SHA256, Version, Lizenz, Quelle, Herkunft
@@ -24,7 +24,8 @@ oder herunterlädt (Store-Richtlinie).
 - [x] Build-Skript, das den `tools\`-Ordner reproduzierbar zusammenstellt (Versionen + SHA256)
 - [x] Code prüfen: keine Abhängigkeit von PATH/winget als einzige Quelle, kein Download zur Laufzeit
 - [x] Tool-Status zeigt im Paket-Layout alle Tools unter `tools\` (xorriso fehlt erwartungsgemäss, nur Linux/macOS)
-- [ ] Installiertes MSIX 0.1.2.0 auf dem privaten PC: alle Disc-Arten erstellen
+- [ ] Rest-Test: Store-Version 1.0.0 auf einem PC ohne ffmpeg & Co. – alle Disc-Arten erstellen
+      (Video-DVD bereits ok; DVD mit Menü, Blu-ray, Daten, Audio-CD noch nicht aus dem Paket geprüft)
 
 ## Fertig, wenn
 Frisch installiertes Paket auf einem PC ohne ffmpeg & Co. kann alle Disc-Arten erstellen.

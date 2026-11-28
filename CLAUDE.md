@@ -198,12 +198,13 @@ mitdenken:
    Chromium-taugliche Formate direkt per Asset-Protokoll (Scope nur für freigegebene Dateien),
    WMA/AIFF/ALAC … via ffmpeg als WAV in `%TEMP%\DVDBurnie\listen-<pid>`). CLI + GUI-BIN/CUE getestet;
    **Brennen auf CD-R und Anzeige des CD-Texts im Player noch nicht getestet**
-9. 🟡 Paketierung für den Microsoft Store (Details: `backlog/`): MSIX mit Tools aus dem
+9. ✅ Paketierung für den Microsoft Store (Details: `backlog/`): MSIX mit Tools aus dem
    Manifest ✅, GPL-Entscheid ✅, Notices + «Über»-Dialog ✅, Schriften lokal ✅;
-   **Version 1.0.0 im Partner Center eingereicht** (28.11.2026, Identität `SteveStar.DVDBurnie`
+   **Version 1.0.0 live im Microsoft Store** (28.11.2026, Identität `SteveStar.DVDBurnie`
    aus `packaging/msix/store-identity.json`): `build-msix.ps1 -Store -Version 1.0.0.0` →
    `.msixupload`; Store-Texte, runFullTrust-Begründung, Screenshots in `packaging/store/`
    (Screenshots neu: `make_scenes.py` + `make_screenshots.py`, echte Menü-Vorschauen via
    `burner menu-preview --durations`). Datenschutz als Text im Partner Center (`docs/privacy.md`).
    Jede neue Einreichung braucht eine höhere Version (Cargo-Version + `-Version x.y.z.0`).
-   Offen: WACK-Lauf, Zertifizierungsergebnis, Quellcode-Angebot/Kontakt
+   Offen: Repo public schalten (GPL-Quellcode-Angebot, CHG-005), Support-Kontakt (CHG-006),
+   Rest-Tests aus dem Paket (CHG-001/004), optional WACK vor dem nächsten Update
